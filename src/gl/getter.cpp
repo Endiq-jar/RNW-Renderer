@@ -375,13 +375,13 @@ extern "C"
                 if (use_mc_color == 1) {
                     version_builder << " §a"
 #if RELEASE == 1
-                                    << "Native Wrapper §b"
+                                    << "Sky Wrapper §b"
 #else
-                                    << "Native Wrapper §d"
+                                    << "Sky Wrapper §d"
 #endif
                                     << VERSION_TYPE;
                 } else {
-                    version_builder << " Native Wrapper " << VERSION_TYPE;
+                    version_builder << " Sky Wrapper " << VERSION_TYPE;
                 }
 
                 version_builder << MAJOR << "." << MINOR << "." << REVISION << VERSION_SUFFIX;
@@ -409,7 +409,7 @@ extern "C"
             return (const GLubyte*)rendererString.c_str();
         }
         case GL_SHADING_LANGUAGE_VERSION:
-            return (GLubyte*)"4.50 Native Wrapper with glslang and SPIRV-Cross";
+            return (GLubyte*)"4.50 Sky Wrapper with glslang and SPIRV-Cross";
         case GL_PROGRAM_ERROR_STRING_ARB:
             return (GLubyte*)glstate->glsl->error_msg;
         default:

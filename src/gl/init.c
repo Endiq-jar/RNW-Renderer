@@ -117,7 +117,7 @@ void initialize_gl4es() {
     }
 
     clear_log();
-    SHUT_LOGD("Initialising Native Wrapper")
+    SHUT_LOGD("Initialising Sky Wrapper")
 
     config_refresh();
 
@@ -435,14 +435,14 @@ void initialize_gl4es() {
 
     if (env_version) {
         snprintf(globals4es.version, 64,
-                 globals4es.use_mc_color == 1 ? "%s §aNative Wrapper %s%s%d.%d.%d%s§r"
-                                              : "%s Native Wrapper %s%s%d.%d.%d%s",
+                 globals4es.use_mc_color == 1 ? "%s §aSky Wrapper %s%s%d.%d.%d%s§r"
+                                              : "%s Sky Wrapper %s%s%d.%d.%d%s",
                  env_version, version_color, VERSION_TYPE, MAJOR, MINOR, REVISION, VERSION_SUFFIX);
         SHUT_LOGD("Targeting OpenGL %s", env_version);
     } else {
         snprintf(globals4es.version, 64,
-                 globals4es.use_mc_color == 1 ? "%d.%d §aNative Wrapper %s%s%d.%d.%d%s§r"
-                                              : "%d.%d Native Wrapper %s%s%d.%d.%d%s",
+                 globals4es.use_mc_color == 1 ? "%d.%d §aSky Wrapper %s%s%d.%d.%d%s§r"
+                                              : "%d.%d Sky Wrapper %s%s%d.%d.%d%s",
                  globals4es.gl / 10, globals4es.gl % 10, version_color, VERSION_TYPE, MAJOR, MINOR, REVISION,
                  VERSION_SUFFIX);
         SHUT_LOGD("Targeting OpenGL %d.%d", globals4es.gl / 10, globals4es.gl % 10);
@@ -570,17 +570,7 @@ void initialize_gl4es() {
 #if defined(GL4ES_COMPILE_FOR_USE_IN_SHARED_LIB) && defined(AMIGAOS4) // temporary workaround for not-working envs
     globals4es.maxbatch = 40;
 #else
-    // Minecraft: Java Edition (unmodified, no Sodium/Iris) issues large
-    // numbers of small consecutive glDrawArrays/glDrawElements calls per
-    // frame (chunk sections, entities). Batching them merges consecutive
-    // compatible draws into fewer GPU submissions and cuts driver
-    // call overhead. Was 0 (off) by default upstream; still fully
-    // overridable at runtime with LIBGL_BATCH=min-max or LIBGL_BATCH=0
-    // to disable. NOTE: mods that already do their own batching/culling
-    // in Java (e.g. Sodium) explicitly do not support running under a
-    // GL translation layer like this one, so this default should only
-    // help the vanilla-renderer case.
-    globals4es.maxbatch = 4000;
+    globals4es.maxbatch = 0;
 #endif
     globals4es.minbatch = 0;
     int tmp = 0, tmp2 = 0;
@@ -756,37 +746,16 @@ void initialize_gl4es() {
         env(LIBGL_NOPSA, globals4es.nopsa, "Don't use PrecompiledShaderArchive");
         if (globals4es.nopsa == 0) {
             cwd[0] = '\0';
+            // TODO: What to do on ANDROID and EMSCRIPTEN?
             const char* custom_psa = GetEnvVar("LIBGL_PSA_FOLDER");
-#if defined(__ANDROID__)
-            // Android apps normally have no HOME env var, so without this
-            // fallback the on-disk precompiled-shader cache (PSA) never had a
-            // folder to write to and silently never activated (was a TODO).
-            // Priority: explicit LIBGL_PSA_FOLDER override > HOME > TMPDIR.
-            // TMPDIR is a best-effort extra fallback (some Android runtimes
-            // set it to the app's cache dir, some don't) - it costs nothing
-            // to try since GetEnvVar() just returns NULL if unset. It is NOT
-            // a substitute for the host app actually setting LIBGL_PSA_FOLDER
-            // to a real writable path (e.g. Context.getCacheDir()) before
-            // loading this library - that is the only way to *guarantee* the
-            // cache activates on every device.
-            const char* home = GetEnvVar("HOME");
-            const char* tmpdir = GetEnvVar("TMPDIR");
-            if (custom_psa)
-                strcpy(cwd, custom_psa);
-            else if (home)
-                strcpy(cwd, home);
-            else if (tmpdir)
-                strcpy(cwd, tmpdir);
-            if (strlen(cwd))
-                if (cwd[strlen(cwd) - 1] != '/') strcat(cwd, "/");
-#elif defined(__linux__)
+#ifdef __linux__
             const char* home = GetEnvVar("HOME");
             if (custom_psa)
                 strcpy(cwd, custom_psa);
             else if (home)
                 strcpy(cwd, home);
             if (strlen(cwd))
-                if (cwd[strlen(cwd) - 1] != '/') strcat(cwd, "/");
+                if (cwd[strlen(cwd)] != '/') strcat(cwd, "/");
 #elif defined AMIGAOS4
             if (custom_psa)
                 strcpy(cwd, custom_psa);

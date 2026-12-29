@@ -1,3 +1,9 @@
+# Sky Wrapper (SW)
+
+**Sky Wrapper (SW)** is a fork of **Krypton Wrapper (NG-GL4ES)** starting from **Release 0.4.5**, renamed and maintained by **Endiq**.
+
+Build target: `sw` (`libsw.so`).
+
 # R0.1.0
 
 1. Completely be able to run Minecraft Sodium mod correctly.

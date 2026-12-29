@@ -28,6 +28,16 @@ typedef struct {
     int mapping_flags;
     GLvoid* original_data;
 
+    // Sky Wrapper: lazy CPU shadow state. 0 = shadow maintained eagerly
+    // (upstream behavior). 1 = shadow deferred, GPU-side content exists and
+    // must be read back on materialization. 2 = shadow deferred and no
+    // defined content anywhere (upload was data==NULL), a zeroed allocation
+    // is enough. Materialization happens on the first CPU access (map,
+    // GetBufferSubData, CopyBufferSubData, ...); ARRAY/ELEMENT and
+    // PIXEL_PACK/UNPACK buffers stay eager because the draw and texture
+    // paths consume their shadows directly.
+    int sw_lazy;
+
 } glbuffer_t;
 
 KHASH_MAP_DECLARE_INT(buff, glbuffer_t*);

@@ -191,6 +191,54 @@ renderlist_t* arrays_to_renderlist(renderlist_t* list, GLenum mode, GLsizei skip
         if (list->tex[i] && list->maxtex < i + 1) list->maxtex = i + 1;
     return list;
 }
+// ============================================================
+// Sky Wrapper: allocation-free draw batching helpers
+// ============================================================
+
+// Grow-only reusable index buffer, per-context. Returned pointer is owned by
+// the context and MUST only be used for data consumed (or released via the
+// renderlist indices_scratch flag) within the current draw call - never for
+// data retained by a pending batch or a display list. Returns NULL if the
+// (reallocation of the) buffer failed.
+static GLushort* sw_scratch_indices(size_t count) {
+    if ((size_t)glstate->sw_scratch_indices_alloc < count) {
+        GLushort* p = (GLushort*)realloc(glstate->sw_scratch_indices, count * sizeof(GLushort));
+        if (!p) return NULL;
+        glstate->sw_scratch_indices = p;
+        glstate->sw_scratch_indices_alloc = count;
+    }
+    return glstate->sw_scratch_indices;
+}
+
+static bool sw_is_scratch_indices(const GLushort* p) {
+    return p && p == glstate->sw_scratch_indices;
+}
+
+// Cached quads->triangles index table (was a function-static shared between
+// all contexts upstream; now per-context, rebuilt with identical logic).
+static GLushort* sw_quads_indices(int realcount, int realfirst) {
+    if ((glstate->sw_quads_indices_alloc < realcount) || (glstate->sw_quads_indices_first != realfirst)) {
+        if (glstate->sw_quads_indices_alloc < realcount) {
+            glstate->sw_quads_indices_alloc = realcount;
+            GLushort* p = (GLushort*)realloc(glstate->sw_quads_indices, sizeof(GLushort) * (realcount * 3 / 2));
+            if (!p) return NULL;
+            glstate->sw_quads_indices = p;
+        }
+        glstate->sw_quads_indices_first = realfirst;
+        GLushort* p = glstate->sw_quads_indices;
+        for (int i = 0, j = realfirst; i + 3 < realcount; i += 4, j += 4) {
+            *(p++) = j + 0;
+            *(p++) = j + 1;
+            *(p++) = j + 2;
+
+            *(p++) = j + 0;
+            *(p++) = j + 2;
+            *(p++) = j + 3;
+        }
+    }
+    return glstate->sw_quads_indices;
+}
+
 static renderlist_t* arrays_add_renderlist(renderlist_t* a, GLenum mode, GLsizei skip, GLsizei count, GLushort* indices,
                                            int ilen_b) {
     DBG(LOGD("arrays_add_renderlist(%p, %s, %d, %d, %p, %d)\n", a, PrintEnum(mode), skip, count, indices, ilen_b);)
@@ -513,10 +561,22 @@ void APIENTRY_GL4ES gl4es_glDrawRangeElements(GLenum mode, GLuint start, GLuint 
     GLuint* iindices = NULL;
     bool need_free =
         !((type == GL_UNSIGNED_SHORT) || (!compiling && !intercept && type == GL_UNSIGNED_INT && hardext.elementuint));
+    // Sky Wrapper: will the pending list merge this draw by *copying* the
+    // indices (arrays_add_renderlist/doadd_renderlist)? Then the conversion
+    // copy can live in the reusable scratch buffer. Otherwise the list takes
+    // ownership and the buffer must be a real allocation.
+    bool will_merge = compiling && globals4es.mergelist && glstate->list.active &&
+                      glstate->list.active->stage >= STAGE_DRAW && is_list_compatible(glstate->list.active) &&
+                      !glstate->list.active->use_glstate;
     if (need_free) {
+        GLushort* scratch = will_merge ? sw_scratch_indices(count) : NULL;
         sindices = copy_gl_array(
             (glstate->vao->elements) ? (void*)((char*)glstate->vao->elements->data + (uintptr_t)indices) : indices,
-            type, 1, 0, GL_UNSIGNED_SHORT, 1, 0, count, NULL);
+            type, 1, 0, GL_UNSIGNED_SHORT, 1, 0, count, scratch);
+        if (!scratch && !sindices)
+            sindices = copy_gl_array(
+                (glstate->vao->elements) ? (void*)((char*)glstate->vao->elements->data + (uintptr_t)indices) : indices,
+                type, 1, 0, GL_UNSIGNED_SHORT, 1, 0, count, NULL);
     } else {
         if (type == GL_UNSIGNED_INT)
             iindices = (glstate->vao->elements) ? ((void*)((char*)glstate->vao->elements->data + (uintptr_t)indices))
@@ -532,7 +592,11 @@ void APIENTRY_GL4ES gl4es_glDrawRangeElements(GLenum mode, GLuint start, GLuint 
 
         if (!need_free) {
             GLushort* tmp = sindices;
-            sindices = (GLushort*)malloc(count * sizeof(GLushort));
+            // Sky Wrapper: merge consumes the copy within this call, so the
+            // scratch buffer is safe there; the retain path needs an owned
+            // allocation that survives until the pending list is flushed.
+            sindices = will_merge ? sw_scratch_indices(count) : NULL;
+            if (!sindices) sindices = (GLushort*)malloc(count * sizeof(GLushort));
             memcpy(sindices, tmp, count * sizeof(GLushort));
         }
         for (int i = 0; i < count; i++)
@@ -551,7 +615,16 @@ void APIENTRY_GL4ES gl4es_glDrawRangeElements(GLenum mode, GLuint start, GLuint 
         NewStage(list, STAGE_DRAW);
 
         glstate->list.active = list = arrays_to_renderlist(list, mode, start, end + 1);
+        // Sky Wrapper: defensive - a scratch copy that ends up retained by
+        // the pending list must be replaced by an owned buffer, or the next
+        // draw call would overwrite the pending indices.
+        if (sw_is_scratch_indices(sindices)) {
+            GLushort* owned = (GLushort*)malloc(count * sizeof(GLushort));
+            memcpy(owned, sindices, count * sizeof(GLushort));
+            sindices = owned;
+        }
         list->indices = sindices;
+        list->indices_scratch = 0;
         list->ilen = count;
         list->indice_cap = count;
         // end_renderlist(list);
@@ -566,13 +639,17 @@ void APIENTRY_GL4ES gl4es_glDrawRangeElements(GLenum mode, GLuint start, GLuint 
 
         if (!need_free) {
             GLushort* tmp = sindices;
-            sindices = (GLushort*)malloc(count * sizeof(GLushort));
+            // Sky Wrapper: this list is drawn and released within this call,
+            // so a scratch copy is enough (flagged, free_renderlist keeps it).
+            sindices = sw_scratch_indices(count);
+            if (!sindices) sindices = (GLushort*)malloc(count * sizeof(GLushort));
             memcpy(sindices, tmp, count * sizeof(GLushort));
         }
         for (int i = 0; i < count; i++)
             sindices[i] -= start;
         list = arrays_to_renderlist(list, mode, start, end + 1);
         list->indices = sindices;
+        list->indices_scratch = sw_is_scratch_indices(sindices);
         list->ilen = count;
         list->indice_cap = count;
         list = end_renderlist(list);
@@ -582,7 +659,8 @@ void APIENTRY_GL4ES gl4es_glDrawRangeElements(GLenum mode, GLuint start, GLuint 
         return;
     } else {
         glDrawElementsCommon(mode, 0, count, end + 1, sindices, iindices, 1);
-        if (need_free) free(sindices);
+        // Sky Wrapper: scratch-backed copies are reused, not freed.
+        if (need_free && !sw_is_scratch_indices(sindices)) free(sindices);
     }
 }
 AliasExport(void, glDrawRangeElements, ,
@@ -626,10 +704,20 @@ void APIENTRY_GL4ES gl4es_glDrawElements(GLenum mode, GLsizei count, GLenum type
     GLuint old_index = 0;
     bool need_free =
         !((type == GL_UNSIGNED_SHORT) || (!compiling && !intercept && type == GL_UNSIGNED_INT && hardext.elementuint));
+    // Sky Wrapper: merge-by-copy lets the conversion copy live in the
+    // reusable scratch buffer; the retain path needs an owned allocation.
+    bool will_merge = compiling && globals4es.mergelist && glstate->list.active &&
+                      glstate->list.active->stage >= STAGE_DRAW && is_list_compatible(glstate->list.active) &&
+                      !glstate->list.active->use_glstate;
     if (need_free) {
+        GLushort* scratch = will_merge ? sw_scratch_indices(count) : NULL;
         sindices = copy_gl_array(
             (glstate->vao->elements) ? (void*)((char*)glstate->vao->elements->data + (uintptr_t)indices) : indices,
-            type, 1, 0, GL_UNSIGNED_SHORT, 1, 0, count, NULL);
+            type, 1, 0, GL_UNSIGNED_SHORT, 1, 0, count, scratch);
+        if (!scratch && !sindices)
+            sindices = copy_gl_array(
+                (glstate->vao->elements) ? (void*)((char*)glstate->vao->elements->data + (uintptr_t)indices) : indices,
+                type, 1, 0, GL_UNSIGNED_SHORT, 1, 0, count, NULL);
         old_index = wantBufferIndex(0);
     } else {
         if (type == GL_UNSIGNED_INT)
@@ -647,7 +735,10 @@ void APIENTRY_GL4ES gl4es_glDrawElements(GLenum mode, GLsizei count, GLenum type
 
         if (!need_free) {
             GLushort* tmp = sindices;
-            sindices = (GLushort*)malloc(count * sizeof(GLushort));
+            // Sky Wrapper: scratch copy when the merge consumes it here,
+            // owned allocation when the pending list retains it.
+            sindices = will_merge ? sw_scratch_indices(count) : NULL;
+            if (!sindices) sindices = (GLushort*)malloc(count * sizeof(GLushort));
             memcpy(sindices, tmp, count * sizeof(GLushort));
         }
 
@@ -664,7 +755,15 @@ void APIENTRY_GL4ES gl4es_glDrawElements(GLenum mode, GLsizei count, GLenum type
         NewStage(list, STAGE_DRAW);
 
         glstate->list.active = list = arrays_to_renderlist(list, mode, min, max + 1);
+        // Sky Wrapper: defensive - scratch copies must never be retained by
+        // a pending list (the next draw would overwrite them).
+        if (sw_is_scratch_indices(sindices)) {
+            GLushort* owned = (GLushort*)malloc(count * sizeof(GLushort));
+            memcpy(owned, sindices, count * sizeof(GLushort));
+            sindices = owned;
+        }
         list->indices = sindices;
+        list->indices_scratch = 0;
         list->ilen = count;
         list->indice_cap = count;
         // end_renderlist(list);
@@ -680,12 +779,16 @@ void APIENTRY_GL4ES gl4es_glDrawElements(GLenum mode, GLsizei count, GLenum type
 
         if (!need_free) {
             GLushort* tmp = sindices;
-            sindices = (GLushort*)malloc(count * sizeof(GLushort));
+            // Sky Wrapper: drawn + released within this call, so a flagged
+            // scratch copy is enough.
+            sindices = sw_scratch_indices(count);
+            if (!sindices) sindices = (GLushort*)malloc(count * sizeof(GLushort));
             memcpy(sindices, tmp, count * sizeof(GLushort));
         }
         normalize_indices_us(sindices, &max, &min, count);
         list = arrays_to_renderlist(list, mode, min, max + 1);
         list->indices = sindices;
+        list->indices_scratch = sw_is_scratch_indices(sindices);
         list->ilen = count;
         list->indice_cap = count;
         list = end_renderlist(list);
@@ -695,7 +798,8 @@ void APIENTRY_GL4ES gl4es_glDrawElements(GLenum mode, GLsizei count, GLenum type
     } else {
         glDrawElementsCommon(mode, 0, count, 0, sindices, iindices, 1);
         if (need_free) {
-            free(sindices);
+            // Sky Wrapper: scratch-backed copies are reused, not freed.
+            if (!sw_is_scratch_indices(sindices)) free(sindices);
             wantBufferIndex(old_index);
         }
     }
@@ -769,32 +873,13 @@ void APIENTRY_GL4ES gl4es_glDrawArrays(GLenum mode, GLint first, GLsizei count) 
         free_renderlist(list);
     } else {
         if (mode == GL_QUADS) {
-            // TODO: move those static in glstate
-            static GLushort* indices = NULL;
-            static int indcnt = 0;
-            static int indfirst = 0;
+            // Sky Wrapper: per-context cached quads->triangles index table
+            // (upstream used function-statics shared across all contexts).
             int realfirst = ((first % 4) == 0) ? 0 : first;
             int realcount = count + (first - realfirst);
-            if ((indcnt < realcount) || (indfirst != realfirst)) {
-                if (indcnt < realcount) {
-                    indcnt = realcount;
-                    if (indices) free(indices);
-                    indices = (GLushort*)malloc(sizeof(GLushort) * (indcnt * 3 / 2));
-                }
-                indfirst = realfirst;
-                GLushort* p = indices;
-                for (int i = 0, j = indfirst; i + 3 < indcnt; i += 4, j += 4) {
-                    *(p++) = j + 0;
-                    *(p++) = j + 1;
-                    *(p++) = j + 2;
-
-                    *(p++) = j + 0;
-                    *(p++) = j + 2;
-                    *(p++) = j + 3;
-                }
-            }
+            GLushort* indices = sw_quads_indices(realcount, realfirst);
             GLuint old_buffer = wantBufferIndex(0);
-            glDrawElementsCommon(GL_TRIANGLES, 0, count * 3 / 2, count, indices + (first - indfirst) * 3 / 2, NULL, 1);
+            glDrawElementsCommon(GL_TRIANGLES, 0, count * 3 / 2, count, indices + (first - realfirst) * 3 / 2, NULL, 1);
             wantBufferIndex(old_buffer);
             return;
         }
@@ -879,32 +964,13 @@ void APIENTRY_GL4ES gl4es_glMultiDrawArrays(GLenum mode, const GLint* firsts, co
                 list = arrays_to_renderlist(NULL, mode, first, count + first);
         } else {
             if (mode == GL_QUADS) {
-                // TODO: move those static in glstate
-                static GLushort* indices = NULL;
-                static int indcnt = 0;
-                static int indfirst = 0;
+                // Sky Wrapper: per-context cached quads->triangles index table
+                // (upstream used function-statics shared across all contexts).
                 int realfirst = ((first % 4) == 0) ? 0 : first;
                 int realcount = count + (first - realfirst);
-                if ((indcnt < realcount) || (indfirst != realfirst)) {
-                    if (indcnt < realcount) {
-                        indcnt = realcount;
-                        if (indices) free(indices);
-                        indices = (GLushort*)malloc(sizeof(GLushort) * (indcnt * 3 / 2));
-                    }
-                    indfirst = realfirst;
-                    GLushort* p = indices;
-                    for (int i = 0, j = indfirst; i + 3 < indcnt; i += 4, j += 4) {
-                        *(p++) = j + 0;
-                        *(p++) = j + 1;
-                        *(p++) = j + 2;
-
-                        *(p++) = j + 0;
-                        *(p++) = j + 2;
-                        *(p++) = j + 3;
-                    }
-                }
+                GLushort* indices = sw_quads_indices(realcount, realfirst);
                 GLuint old_index = wantBufferIndex(0);
-                glDrawElementsCommon(GL_TRIANGLES, 0, count * 3 / 2, count, indices + (first - indfirst) * 3 / 2, NULL,
+                glDrawElementsCommon(GL_TRIANGLES, 0, count * 3 / 2, count, indices + (first - realfirst) * 3 / 2, NULL,
                                      1);
                 wantBufferIndex(old_index);
                 continue;
@@ -1464,32 +1530,13 @@ void APIENTRY_GL4ES gl4es_glDrawArraysInstanced(GLenum mode, GLint first, GLsize
         free_renderlist(list);
     } else {
         if (mode == GL_QUADS) {
-            // TODO: move those static in glstate
-            static GLushort* indices = NULL;
-            static int indcnt = 0;
-            static int indfirst = 0;
+            // Sky Wrapper: per-context cached quads->triangles index table
+            // (upstream used function-statics shared across all contexts).
             int realfirst = ((first % 4) == 0) ? 0 : first;
             int realcount = count + (first - realfirst);
-            if ((indcnt < realcount) || (indfirst != realfirst)) {
-                if (indcnt < realcount) {
-                    indcnt = realcount;
-                    if (indices) free(indices);
-                    indices = (GLushort*)malloc(sizeof(GLushort) * (indcnt * 3 / 2));
-                }
-                indfirst = realfirst;
-                GLushort* p = indices;
-                for (int i = 0, j = indfirst; i + 3 < indcnt; i += 4, j += 4) {
-                    *(p++) = j + 0;
-                    *(p++) = j + 1;
-                    *(p++) = j + 2;
-
-                    *(p++) = j + 0;
-                    *(p++) = j + 2;
-                    *(p++) = j + 3;
-                }
-            }
+            GLushort* indices = sw_quads_indices(realcount, realfirst);
             GLuint old_buffer = wantBufferIndex(0);
-            glDrawElementsCommon(GL_TRIANGLES, 0, count * 3 / 2, count, indices + (first - indfirst) * 3 / 2, NULL,
+            glDrawElementsCommon(GL_TRIANGLES, 0, count * 3 / 2, count, indices + (first - realfirst) * 3 / 2, NULL,
                                  primcount);
             wantBufferIndex(old_buffer);
             return;
@@ -1536,9 +1583,18 @@ void APIENTRY_GL4ES gl4es_glDrawElementsInstanced(GLenum mode, GLsizei count, GL
     bool need_free =
         !((type == GL_UNSIGNED_SHORT) || (!compiling && !intercept && type == GL_UNSIGNED_INT && hardext.elementuint));
     if (need_free) {
+        // Sky Wrapper: the intercept path draws and releases the renderlist
+        // within this call and the direct path consumes the indices with one
+        // native call, so both can use the reusable scratch buffer. The
+        // compiling path retains the indices in the pending list (malloc).
+        GLushort* scratch = (!compiling) ? sw_scratch_indices(count) : NULL;
         sindices = copy_gl_array(
             (glstate->vao->elements) ? ((void*)((char*)glstate->vao->elements->data + (uintptr_t)indices)) : indices,
-            type, 1, 0, GL_UNSIGNED_SHORT, 1, 0, count, NULL);
+            type, 1, 0, GL_UNSIGNED_SHORT, 1, 0, count, scratch);
+        if (!scratch && !sindices)
+            sindices = copy_gl_array(
+                (glstate->vao->elements) ? ((void*)((char*)glstate->vao->elements->data + (uintptr_t)indices)) : indices,
+                type, 1, 0, GL_UNSIGNED_SHORT, 1, 0, count, NULL);
         old_index = wantBufferIndex(0);
     } else {
         if (type == GL_UNSIGNED_INT)
@@ -1585,12 +1641,15 @@ void APIENTRY_GL4ES gl4es_glDrawElementsInstanced(GLenum mode, GLsizei count, GL
 
         if (!need_free) {
             GLushort* tmp = sindices;
-            sindices = (GLushort*)malloc(count * sizeof(GLushort));
+            // Sky Wrapper: drawn + released within this call -> scratch copy.
+            sindices = sw_scratch_indices(count);
+            if (!sindices) sindices = (GLushort*)malloc(count * sizeof(GLushort));
             memcpy(sindices, tmp, count * sizeof(GLushort));
         }
         normalize_indices_us(sindices, &max, &min, count);
         list = arrays_to_renderlist(list, mode, min, max + 1);
         list->indices = sindices;
+        list->indices_scratch = sw_is_scratch_indices(sindices);
         list->ilen = count;
         list->indice_cap = count;
         list->instanceCount = primcount;
@@ -1601,7 +1660,8 @@ void APIENTRY_GL4ES gl4es_glDrawElementsInstanced(GLenum mode, GLsizei count, GL
     } else {
         glDrawElementsCommon(mode, 0, count, 0, sindices, iindices, primcount);
         if (need_free) {
-            free(sindices);
+            // Sky Wrapper: scratch-backed copies are reused, not freed.
+            if (!sw_is_scratch_indices(sindices)) free(sindices);
             wantBufferIndex(old_index);
         }
     }

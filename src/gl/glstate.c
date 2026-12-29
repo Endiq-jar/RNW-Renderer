@@ -518,6 +518,10 @@ void DeleteGLState(void* oldstate) {
     // TODO: delete the "immediate" stuff and bitmap texture?
     // scratch buffer
     if (state->scratch) free(state->scratch);
+    // Sky Wrapper: draw-batching reusable buffers
+    if (state->sw_scratch_indices) free(state->sw_scratch_indices);
+    if (state->sw_quads_indices) free(state->sw_quads_indices);
+    for (int i = 0; i < state->sw_list_pool_n; i++) free(state->sw_list_pool[i]);
     // merger buffers
     if (state->merger_master) free(state->merger_master);
     if (state->merger_secondary) free(state->merger_secondary);

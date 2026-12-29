@@ -67,6 +67,29 @@ glframebuffer_t* get_framebuffer(GLenum target) {
     return NULL;
 }
 
+int gles_bind_fbo_cached(GLenum target, GLuint fbo) {
+    LOAD_GLES2_OR_OES(glBindFramebuffer);
+    if (target == GL_FRAMEBUFFER) {
+        // ES3: GL_FRAMEBUFFER sets both the read and the draw binding.
+        if (glstate->fbo.es_read_fbo == fbo && glstate->fbo.es_draw_fbo == fbo) return 0;
+        gles_glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glstate->fbo.es_read_fbo = fbo;
+        glstate->fbo.es_draw_fbo = fbo;
+        return 1;
+    }
+    if (target == GL_READ_FRAMEBUFFER) {
+        if (glstate->fbo.es_read_fbo == fbo) return 0;
+        gles_glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+        glstate->fbo.es_read_fbo = fbo;
+        return 1;
+    }
+    // GL_DRAW_FRAMEBUFFER
+    if (glstate->fbo.es_draw_fbo == fbo) return 0;
+    gles_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+    glstate->fbo.es_draw_fbo = fbo;
+    return 1;
+}
+
 void readfboBegin() {
     if (glstate->fbo.fbo_read == glstate->fbo.fbo_draw) return;
     DBG(SHUT_LOGD("readfboBegin, fbo status read=%u, draw=%u, main=%u, current=%u\n", glstate->fbo.fbo_read->id,
@@ -75,8 +98,7 @@ void readfboBegin() {
     glstate->fbo.current_fb = glstate->fbo.fbo_read;
     GLuint fbo = glstate->fbo.fbo_read->id;
     if (!fbo) fbo = glstate->fbo.mainfbo_fbo;
-    LOAD_GLES2_OR_OES(glBindFramebuffer);
-    gles_glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gles_bind_fbo_cached(GL_FRAMEBUFFER, fbo);
 }
 
 void readfboEnd() {
@@ -87,8 +109,7 @@ void readfboEnd() {
     glstate->fbo.current_fb = glstate->fbo.fbo_draw;
     GLuint fbo = glstate->fbo.fbo_draw->id;
     if (!fbo) fbo = glstate->fbo.mainfbo_fbo;
-    LOAD_GLES2_OR_OES(glBindFramebuffer);
-    gles_glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    gles_bind_fbo_cached(GL_FRAMEBUFFER, fbo);
 }
 
 glrenderbuffer_t* find_renderbuffer(GLuint renderbuffer) {
@@ -178,6 +199,16 @@ void APIENTRY_GL4ES gl4es_glDeleteFramebuffers(GLsizei n, GLuint* framebuffers) 
                     if (glstate->fbo.fbo_draw == fb) {
                         glstate->fbo.fbo_draw = 0;
                     }
+                    // Sky Wrapper: a framebuffer deleted while bound is
+                    // rebound to the default framebuffer (0) by the driver;
+                    // keep the native binding cache in sync or the next
+                    // redundant-bind check would wrongly skip a real bind.
+                    if (glstate->fbo.es_read_fbo == t) {
+                        glstate->fbo.es_read_fbo = 0;
+                    }
+                    if (glstate->fbo.es_draw_fbo == t) {
+                        glstate->fbo.es_draw_fbo = 0;
+                    }
                     free(fb);
                     kh_del(framebufferlist_t, glstate->fbo.framebufferlist, k);
                 }
@@ -255,6 +286,27 @@ void APIENTRY_GL4ES gl4es_glBindFramebuffer(GLenum target, GLuint framebuffer) {
         return;
     }
 
+    // Sky Wrapper: fast path. If the software read/draw state already points
+    // at this framebuffer and the driver-side binding cache already holds the
+    // (possibly main-FBO-remapped) native id, the whole call is a no-op -
+    // skip the native bind and the glGetError() round-trip. Common case:
+    // apps binding the same FBO (or FBO 0) over and over each frame.
+    if (target == GL_READ_FRAMEBUFFER) {
+        if (glstate->fbo.fbo_read == fb
+            && glstate->fbo.es_read_fbo == (framebuffer ? framebuffer : glstate->fbo.mainfbo_fbo)) {
+            if (glstate->fbo.internal) glstate->fbo.internal = 0;
+            noerrorShim();
+            return;
+        }
+    } else if (target == GL_DRAW_FRAMEBUFFER) {
+        if (glstate->fbo.fbo_draw == fb
+            && glstate->fbo.es_draw_fbo == (framebuffer ? framebuffer : glstate->fbo.mainfbo_fbo)) {
+            if (glstate->fbo.internal) glstate->fbo.internal = 0;
+            noerrorShim();
+            return;
+        }
+    }
+
     if (target == GL_FRAMEBUFFER) {
         glstate->fbo.fbo_read = fb;
         glstate->fbo.fbo_draw = fb;
@@ -282,9 +334,11 @@ void APIENTRY_GL4ES gl4es_glBindFramebuffer(GLenum target, GLuint framebuffer) {
 
     glstate->fbo.current_fb = fb;
 
-    gles_glBindFramebuffer(target, framebuffer);
-    GLenum err = gles_glGetError();
-    errorShim(err);
+    if (gles_bind_fbo_cached(target, framebuffer)) {
+        GLenum err = gles_glGetError();
+        errorShim(err);
+    } else
+        noerrorShim();
 
     //    glstate->fbo.fb_status = (framebuffer==0)?GL_FRAMEBUFFER_COMPLETE:gles_glCheckFramebufferStatus(target);
 }
@@ -294,14 +348,14 @@ GLenum ReadDraw_Push(GLenum target) {
     // LOAD_GLES2_OR_OES(glBindFramebuffer);
     // if (target == GL_DRAW_FRAMEBUFFER) {
     //     if (glstate->fbo.current_fb != glstate->fbo.fbo_draw)
-    //         gles_glBindFramebuffer(GL_DRAW_FRAMEBUFFER,
+    //         gles_bind_fbo_cached(GL_DRAW_FRAMEBUFFER,
     //                                (glstate->fbo.fbo_draw->id) ? glstate->fbo.fbo_draw->id :
     //                                glstate->fbo.mainfbo_fbo);
     //     return GL_DRAW_FRAMEBUFFER;
     // }
     // if (target == GL_READ_FRAMEBUFFER) {
     //     if (glstate->fbo.current_fb != glstate->fbo.fbo_read)
-    //         gles_glBindFramebuffer(GL_READ_FRAMEBUFFER,
+    //         gles_bind_fbo_cached(GL_READ_FRAMEBUFFER,
     //                                (glstate->fbo.fbo_read->id) ? glstate->fbo.fbo_read->id :
     //                                glstate->fbo.mainfbo_fbo);
     //     return GL_READ_FRAMEBUFFER;
@@ -312,11 +366,11 @@ void ReadDraw_Pop(GLenum target) {
     if (target == GL_FRAMEBUFFER) return;
     LOAD_GLES2_OR_OES(glBindFramebuffer);
     if (target == GL_DRAW_FRAMEBUFFER && glstate->fbo.current_fb != glstate->fbo.fbo_draw) {
-        gles_glBindFramebuffer(GL_DRAW_FRAMEBUFFER,
+        gles_bind_fbo_cached(GL_DRAW_FRAMEBUFFER,
                                (glstate->fbo.current_fb->id) ? glstate->fbo.current_fb->id : glstate->fbo.mainfbo_fbo);
     }
     if (target == GL_READ_FRAMEBUFFER && glstate->fbo.current_fb != glstate->fbo.fbo_read) {
-        gles_glBindFramebuffer(GL_READ_FRAMEBUFFER,
+        gles_bind_fbo_cached(GL_READ_FRAMEBUFFER,
                                (glstate->fbo.current_fb->id) ? glstate->fbo.current_fb->id : glstate->fbo.mainfbo_fbo);
     }
 }
@@ -1336,7 +1390,7 @@ void createMainFBO(int width, int height) {
     gles_glBindRenderbuffer(GL_RENDERBUFFER, 0);
     // create a fbo
     if (createIt) gles_glGenFramebuffers(1, &glstate->fbo.mainfbo_fbo);
-    gles_glBindFramebuffer(GL_FRAMEBUFFER, glstate->fbo.mainfbo_fbo);
+    gles_bind_fbo_cached(GL_FRAMEBUFFER, glstate->fbo.mainfbo_fbo);
 
     // re-attach, even if not creating the fbo...
     gles_glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, glstate->fbo.mainfbo_ste);
@@ -1346,7 +1400,7 @@ void createMainFBO(int width, int height) {
 
     GLenum status = gles_glCheckFramebufferStatus(GL_FRAMEBUFFER);
 
-    gles_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    gles_bind_fbo_cached(GL_FRAMEBUFFER, 0);
 
     // Put everything back
     gles_glBindTexture(GL_TEXTURE_2D, glstate->texture.bound[0][ENABLED_TEX2D]->glname);
@@ -1359,10 +1413,10 @@ void createMainFBO(int width, int height) {
     if (status != GL_FRAMEBUFFER_COMPLETE) {
         DBG(SHUT_LOGD("LIBGL: Error while creating main fbo (0x%04X)\n", status);)
         deleteMainFBO(glstate);
-        gles_glBindFramebuffer(GL_FRAMEBUFFER, glstate->fbo.current_fb->id);
+        gles_bind_fbo_cached(GL_FRAMEBUFFER, glstate->fbo.current_fb->id);
 
     } else {
-        gles_glBindFramebuffer(GL_FRAMEBUFFER,
+        gles_bind_fbo_cached(GL_FRAMEBUFFER,
                                (glstate->fbo.current_fb->id) ? glstate->fbo.current_fb->id : glstate->fbo.mainfbo_fbo);
         // clear color, depth and stencil...
         if (glstate->fbo.current_fb->id == 0)
@@ -1403,7 +1457,7 @@ void bindMainFBO() {
     LOAD_GLES2_OR_OES(glCheckFramebufferStatus);
     if (!glstate->fbo.mainfbo_fbo) return;
     if (glstate->fbo.current_fb->id == 0) {
-        gles_glBindFramebuffer(GL_FRAMEBUFFER, glstate->fbo.mainfbo_fbo);
+        gles_bind_fbo_cached(GL_FRAMEBUFFER, glstate->fbo.mainfbo_fbo);
         // gles_glCheckFramebufferStatus(GL_FRAMEBUFFER);
     }
 }
@@ -1412,7 +1466,7 @@ void unbindMainFBO() {
     LOAD_GLES2_OR_OES(glBindFramebuffer);
     if (!glstate->fbo.mainfbo_fbo) return;
     if (glstate->fbo.current_fb->id == 0) {
-        gles_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        gles_bind_fbo_cached(GL_FRAMEBUFFER, 0);
     }
 }
 
@@ -1587,7 +1641,7 @@ GLuint gl4es_getCurrentFBO() {
 
 void gl4es_setCurrentFBO() {
     LOAD_GLES2_OR_OES(glBindFramebuffer);
-    gles_glBindFramebuffer(GL_FRAMEBUFFER,
+    gles_bind_fbo_cached(GL_FRAMEBUFFER,
                            (glstate->fbo.current_fb->id) ? glstate->fbo.current_fb->id : glstate->fbo.mainfbo_fbo);
 }
 
@@ -1980,7 +2034,7 @@ void gl4es_saveCurrentFBO() {
         LOAD_GLES2_OR_OES(glBindFramebuffer);
         if (hardext.vendor & VEND_ARM)
             gl4es_glFinish(); // MALI seems to need a flush commandbefore unbinding the Framebuffer here
-        gles_glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        gles_bind_fbo_cached(GL_FRAMEBUFFER, 0);
     }
 }
 
@@ -1990,7 +2044,7 @@ void gl4es_restoreCurrentFBO() {
     if (framebuffer == 0) framebuffer = glstate->fbo.mainfbo_fbo;
     if (framebuffer) {
         LOAD_GLES2_OR_OES(glBindFramebuffer);
-        gles_glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+        gles_bind_fbo_cached(GL_FRAMEBUFFER, framebuffer);
     }
 }
 

@@ -17,7 +17,14 @@ KHASH_MAP_IMPL_INT(gllisthead, renderlist_t*);
 
 renderlist_t *alloc_renderlist() {
 
-    renderlist_t *list = (renderlist_t *)malloc(sizeof(renderlist_t));
+    // Sky Wrapper: recycle renderlist_t structs freed by free_renderlist()
+    // (the batcher allocates/frees one per batch every frame). memset keeps
+    // reuse safe. Pool is bounded; overflow just mallocs as before.
+    renderlist_t *list = NULL;
+    if (glstate->sw_list_pool_n > 0)
+        list = glstate->sw_list_pool[--glstate->sw_list_pool_n];
+    if (!list)
+        list = (renderlist_t *)malloc(sizeof(renderlist_t));
     memset(list, 0, sizeof(renderlist_t));
     list->cap = DEFAULT_RENDER_LIST_CAPACITY;
     list->matrix_val[0] = list->matrix_val[5] = list->matrix_val[10] = 
@@ -703,7 +710,9 @@ void free_renderlist(renderlist_t *list) {
             }
             if (!list->shared_indices || ((*list->shared_indices)--)==0) {
                 if (list->shared_indices) free(list->shared_indices);
-                if (list->indices)
+                // Sky Wrapper: indices from the reusable per-context scratch
+                // buffer are not owned by the list.
+                if (list->indices && !list->indices_scratch)
                     free(list->indices);
             }
         } else
@@ -766,7 +775,12 @@ void free_renderlist(renderlist_t *list) {
             deleteSingleBuffer(list->vbo_indices);
 
         next = list->next;
-        free(list);
+        // Sky Wrapper: push the empty struct onto the small reuse pool
+        // instead of free()ing it (bounded; overflow falls back to free()).
+        if (glstate->sw_list_pool_n < (int)(sizeof(glstate->sw_list_pool) / sizeof(glstate->sw_list_pool[0])))
+            glstate->sw_list_pool[glstate->sw_list_pool_n++] = list;
+        else
+            free(list);
     } while ((list = next));
 }
 

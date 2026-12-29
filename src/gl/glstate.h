@@ -101,6 +101,22 @@ extern "C"
         // scratch array
         int scratch_alloc;
         void* scratch;
+        // Sky Wrapper: reusable storage for allocation-free draw batching.
+        // sw_scratch_indices is a grow-only per-call conversion buffer for
+        // index data whose lifetime is bounded by the draw call itself
+        // (converted / widened indices handed either straight to the driver
+        // or to a renderlist that is drawn and released in the same call).
+        // sw_quads_indices caches the quads->triangles index table (moved
+        // here from function-statics, which were shared across contexts).
+        // sw_list_pool recycles renderlist_t structs churned by the batcher
+        // every frame. Everything is freed with the context.
+        GLushort* sw_scratch_indices;
+        int sw_scratch_indices_alloc;
+        GLushort* sw_quads_indices;
+        int sw_quads_indices_alloc;
+        int sw_quads_indices_first;
+        int sw_list_pool_n;
+        renderlist_t* sw_list_pool[32];
         // glBegin/glEnd merger
         int merger_cap;
         GLfloat* merger_master;

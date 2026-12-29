@@ -5,6 +5,7 @@
 #include "fpe_shader.h"
 #include "glcase.h"
 #include "init.h"
+#include "framebuffers.h"
 #include "gl4es.h"
 #include "loader.h"
 #include "matrix.h"
@@ -1177,8 +1178,8 @@ void realize_glenv(int ispoint, int first, int count, GLenum type, const void* i
             LOAD_GLES2_OR_OES(glBindFramebuffer);
             LOAD_GLES2_OR_OES(glFramebufferTexture2D);
             // gles_glFramebufferTexture2D(GL_FRAMEBUFFER, tex->binded_attachment, GL_TEXTURE_2D, 0, 0);
-            gles_glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            gles_glBindFramebuffer(GL_FRAMEBUFFER, glstate->fbo.current_fb->id);
+            gles_bind_fbo_cached(GL_FRAMEBUFFER, 0);
+            gles_bind_fbo_cached(GL_FRAMEBUFFER, glstate->fbo.current_fb->id);
             // gles_glFramebufferTexture2D(GL_FRAMEBUFFER, tex->binded_attachment, GL_TEXTURE_2D, tex->glname, 0);
         }
     }

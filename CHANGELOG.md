@@ -16,6 +16,16 @@ Performance and thermal defaults (fork-specific, compared to upstream 0.4.5):
 
 4. Extra release-build optimization flags (`-fomit-frame-pointer`, `-fmerge-all-constants`, `NDEBUG`).
 
+# R0.4.5-sw.2
+
+Driver-overhead reductions inside the frame loop:
+
+1. Framebuffer state caching: redundant `glBindFramebuffer` calls of the already-bound framebuffer (very common per frame) no longer reach the driver, and the `glGetError` round-trip that followed each bind is skipped when nothing was bound. Read and draw framebuffer bindings are tracked separately and the cache is invalidated on context state changes and framebuffer deletion.
+
+2. Allocation-free draw batching: per-context reusable index scratch buffer and a quads->triangles index table (upstream used function-statics shared across contexts), plus a bounded renderlist struct pool, remove most per-draw `malloc`/`memcpy`/`free` churn from the frame loop.
+
+3. Lazy CPU shadow copies for buffer objects: uniform / copy / texture-buffer / indirect buffers no longer duplicate every upload into a CPU-side shadow; the shadow is materialized on first CPU access (map, readback, buffer copy) and read back from the real ES buffer when possible. Array/element buffers (draw path) and pixel pack/unpack buffers (texture paths) keep eager shadows, and mapping/readback/emulation behavior is unchanged.
+
 # R0.1.0
 
 1. Completely be able to run Minecraft Sodium mod correctly.

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/icon.png" alt="Sky Wrapper (SW) icon" width="192"/>
+</p>
+
 # Sky Wrapper (SW)
 
 ![Downloads](https://img.shields.io/github/downloads/Endiq-jar/RNW-Renderer/total?style=for-the-badge&logo=github)

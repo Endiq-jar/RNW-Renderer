@@ -78,7 +78,7 @@ void set_getprocaddress(void*(APIENTRY_GL4ES* new_proc_address)(const char*)) {
 }
 
 void init_internal_glDrawElementsBaseVertex();
-void initialize_ng_gl4es() {
+void initialize_sw() {
     /*
     int enableANGLE = config_get_int("enableANGLE");
     globals4es.enableANGLE = enableANGLE;
@@ -121,7 +121,7 @@ void initialize_gl4es() {
 
     config_refresh();
 
-    initialize_ng_gl4es();
+    initialize_sw();
 
 #ifdef BUILD_WINDOWS_DLL
     if (!dll_inited) {

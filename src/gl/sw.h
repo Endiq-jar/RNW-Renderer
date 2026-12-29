@@ -1,5 +1,5 @@
-#ifndef NG_GL4ES
-#define NG_GL4ES
+#ifndef SW_H
+#define SW_H
 #define GL_NEGATIVE_ONE_TO_ONE 0x935E
 #define GL_ZERO_TO_ONE 0x935F
 #define GL_TEXTURE_3D_MULTISAMPLE 0x9103

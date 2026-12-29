@@ -112,6 +112,40 @@ All shader-conversion backends from upstream are compiled in (glslang + SPIRV-Cr
 
 For maximum compatibility with mods that do their own batching/culling in Java (e.g. Sodium), run with `LIBGL_BATCH=0`. If a mod misbehaves, try toggling `LIBGL_NOERROR=1` — strict mods may instead want error reporting left on.
 
+## 📱 Android launcher plugin (renderer plugin APK)
+
+The auto-build also produces a **renderer plugin APK** (`SkyWrapper-Plugin-universal-arm64-v8a-armeabi-v7a-x86_64.apk`) — the same plug-in format MobileGlues-style renderers use. It packages `libsw.so` for **arm64-v8a, armeabi-v7a and x86_64** and is discovered automatically by the launcher — no files to copy.
+
+Compatible with:
+
+- **Fold Craft Launcher** family (`fclPlugin` meta-data)
+- **ZalithLauncher 2** family (`zalithRendererPlugin` meta-data)
+
+What the manifest declares:
+
+| Meta-data | Value |
+|---|---|
+| `renderer` | `Sky Wrapper:libsw.so:libsw.so` — libsw provides both the desktop-GL API and EGL in one library |
+| `des` | Human-readable description for the launcher's renderer picker |
+| `pojavEnv` / `boatEnv` | `POJAV_RENDERER=opengles2` — kept minimal on purpose; every `LIBGL_*` tuning knob stays available, so no mod-compatibility feature is disabled |
+
+Install: download the APK from CI artifacts (or a release), sideload it ("install unknown apps"), then open your launcher → **Settings → Renderer** → pick **Sky Wrapper**. The bundled app itself is a small info screen (version, packaged architectures, device status, library path) — it deliberately has no settings and no customization.
+
+## 📦 CI artifacts
+
+Every build names each library file with its platform and architecture:
+
+| Artifact | Contents |
+|---|---|
+| `libsw-android-arm64-v8a` | `libsw-android-arm64-v8a.so` |
+| `libsw-android-armeabi-v7a` | `libsw-android-armeabi-v7a.so` |
+| `libsw-android-x86_64` | `libsw-android-x86_64.so` |
+| `libsw-linux-x86_64` | `libsw-linux-x86_64.so` |
+| `libsw-all-archs` | all four arch-named `.so` files in one download |
+| `SkyWrapper-plugin-apk` | universal plugin APK (all three Android ABIs, ABI list in the file name) |
+
+Tagged releases (`v*`) additionally package `SkyWrapper-<tag>-libs.zip` with all four arch-named libraries, the plugin APK and the docs.
+
 ## 🤝 Contributing
 
 Contributions, optimizations, bug fixes, and experiments are welcome.

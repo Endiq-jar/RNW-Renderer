@@ -1,0 +1,44 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.endiq.skywrapper.plugin'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.endiq.skywrapper.plugin'
+        minSdk 21
+        targetSdk 34
+        // Keep in sync with SW_VERSION in version.h
+        versionCode 405
+        versionName '0.4.5'
+    }
+
+    packagingOptions {
+        jniLibs {
+            // REQUIRED for the plugin interface: launchers load the renderer
+            // from the plugin's nativeLibraryDir, so the .so files must be
+            // extracted at install time (extractNativeLibs=true), not kept
+            // packed inside the APK.
+            useLegacyPackaging = true
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Signed with the automatically generated debug key so the APK
+            // installs out of the box (sideload).
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// No dependencies: the app is pure platform Android (beautiful, tiny,
+// nothing to update or break).

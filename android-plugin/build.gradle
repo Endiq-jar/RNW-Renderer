@@ -1,0 +1,5 @@
+// Sky Wrapper launcher plugin (renderer plugin APK for
+// Fold Craft Launcher / ZalithLauncher 2 style launchers).
+plugins {
+    id 'com.android.application' version '8.5.2' apply false
+}

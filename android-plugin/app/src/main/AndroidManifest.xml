@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.SkyWrapper">
+
+        <!-- ============================================================
+             Renderer plugin descriptor.
+             Launchers discover renderer plugins by scanning installed
+             apps for these manifest meta-data entries (PackageManager +
+             ApplicationInfo.metaData), then load the declared libraries
+             from this app's nativeLibraryDir and inject pojavEnv/boatEnv
+             when launching a game. Compatible with:
+               * Fold Craft Launcher family   (fclPlugin)
+               * ZalithLauncher 2 family      (zalithRendererPlugin)
+             ============================================================ -->
+        <meta-data android:name="fclPlugin" android:value="true" />
+        <meta-data android:name="zalithRendererPlugin" android:value="true" />
+
+        <!-- Format: "displayName:glLibrary:eglLibrary".
+             libsw.so provides BOTH the desktop-GL translation API and the
+             EGL implementation in a single library (gl4es-style). -->
+        <meta-data
+            android:name="renderer"
+            android:value="Sky Wrapper:libsw.so:libsw.so" />
+
+        <!-- Human-readable description shown in the launcher's renderer picker -->
+        <meta-data
+            android:name="des"
+            android:value="Sky Wrapper — desktop GL over OpenGL ES 3 (gl4es-based)" />
+
+        <!-- Environment injected by the launcher, KEY=VALUE pairs separated
+             by ":". Kept minimal on purpose: the library ships with its own
+             tuned build defaults (ES3 backend, batching, FBO caching) and
+             every LIBGL_* environment knob remains available, so no
+             mod-compatibility feature is disabled here. -->
+        <meta-data
+            android:name="pojavEnv"
+            android:value="POJAV_RENDERER=opengles2" />
+        <meta-data
+            android:name="boatEnv"
+            android:value="POJAV_RENDERER=opengles2" />
+
+        <!-- Simple, beautiful info screen. No settings, no customization. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

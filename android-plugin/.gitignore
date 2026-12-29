@@ -1,0 +1,4 @@
+build/
+local.properties
+# Populated by CI from the libsw build artifacts (per-arch .so files)
+app/src/main/jniLibs/

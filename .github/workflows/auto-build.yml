@@ -119,11 +119,21 @@ jobs:
           echo "Found: $so_path"
           echo "so_path=$so_path" >> "$GITHUB_OUTPUT"
 
+      - name: Name library with platform + architecture
+        shell: bash
+        run: |
+          set -e
+          # The artifact file itself carries the platform + arch name, so a
+          # downloaded bundle always says which arch it is for.
+          named="libsw-android-${{ matrix.abi }}.so"
+          cp "${{ steps.locate.outputs.so_path }}" "$named"
+          echo "Artifact library file: $named"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: libsw-android-${{ matrix.abi }}
-          path: ${{ steps.locate.outputs.so_path }}
+          path: libsw-android-${{ matrix.abi }}.so
           if-no-files-found: error
 
   build-linux:
@@ -175,16 +185,110 @@ jobs:
           echo "Found: $so_path"
           echo "so_path=$so_path" >> "$GITHUB_OUTPUT"
 
+      - name: Name library with platform + architecture
+        shell: bash
+        run: |
+          set -e
+          cp "${{ steps.locate.outputs.so_path }}" libsw-linux-x86_64.so
+          echo "Artifact library file: libsw-linux-x86_64.so"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: libsw-linux-x86_64
-          path: ${{ steps.locate.outputs.so_path }}
+          path: libsw-linux-x86_64.so
+          if-no-files-found: error
+
+  plugin-apk:
+    name: Sky Wrapper plugin APK
+    needs: build-android
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Download renderer libraries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: libsw-android-*
+          merge-multiple: true
+          path: plugin-libs
+
+      - name: Stage jniLibs
+        run: |
+          set -e
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            src="plugin-libs/libsw-android-${abi}.so"
+            if [ ! -f "$src" ]; then
+              echo "::error::missing $src"; exit 1
+            fi
+            mkdir -p "android-plugin/app/src/main/jniLibs/${abi}"
+            cp "$src" "android-plugin/app/src/main/jniLibs/${abi}/libsw.so"
+          done
+          ls -lR android-plugin/app/src/main/jniLibs
+
+      - name: Build plugin APK
+        run: |
+          set -o pipefail
+          cd android-plugin
+          gradle --no-daemon :app:assembleRelease 2>&1 | tee gradle-build.log || {
+            grep -m10 -iE "error|FAILURE" gradle-build.log | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          }
+
+      - name: Name APK with packaged ABIs
+        id: apk
+        shell: bash
+        run: |
+          set -e
+          # The APK is universal (contains all three Android ABIs); the
+          # file name says so explicitly.
+          out="SkyWrapper-Plugin-universal-arm64-v8a-armeabi-v7a-x86_64.apk"
+          cp android-plugin/app/build/outputs/apk/release/app-release.apk "$out"
+          echo "apk=$out" >> "$GITHUB_OUTPUT"
+
+      - name: Upload plugin APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SkyWrapper-plugin-apk
+          path: ${{ steps.apk.outputs.apk }}
+          if-no-files-found: error
+
+  bundle-libs:
+    name: Bundle all architectures
+    needs: [build-android, build-linux]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all library artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: libsw-*
+          merge-multiple: true
+          path: all-libs
+
+      - name: Upload combined bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: libsw-all-archs
+          path: all-libs
           if-no-files-found: error
 
   release:
     name: Package release ZIP
-    needs: [build-android, build-linux]
+    needs: [build-android, build-linux, plugin-apk, bundle-libs]
     runs-on: ubuntu-latest
 
     if: startsWith(github.ref, 'refs/tags/v')
@@ -205,12 +309,17 @@ jobs:
 
           mkdir -p package
 
+          # Libraries, each file named with its platform + architecture
           for d in artifacts/libsw-android-*; do
+            [ -d "$d" ] || continue
             abi="${d##artifacts/libsw-android-}"
-            cp "$d/libsw.so" "package/libsw-$abi.so"
+            cp "$d/libsw-android-${abi}.so" "package/libsw-android-${abi}.so"
           done
 
-          cp artifacts/libsw-linux-x86_64/libsw.so package/libsw-linux-x86_64.so
+          cp artifacts/libsw-linux-x86_64/libsw-linux-x86_64.so package/
+
+          # Launcher plugin APK (universal: all three Android ABIs)
+          cp artifacts/SkyWrapper-plugin-apk/*.apk package/
 
           cp README.md CHANGELOG.md LICENSE package/ 2>/dev/null || true
 

@@ -9,6 +9,7 @@
 
 #define VEND_IMGTEC 0x0100
 #define VEND_ARM 0x0200
+#define VEND_QUALCOMM 0x0400
 
 #define MAX_PRGBIN 10
 

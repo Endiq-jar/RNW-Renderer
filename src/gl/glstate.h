@@ -112,6 +112,11 @@ extern "C"
         // every frame. Everything is freed with the context.
         GLushort* sw_scratch_indices;
         int sw_scratch_indices_alloc;
+        // Sky Wrapper: reusable staging buffer for texture upload
+        // pixel-unpack fixups (UNPACK_ROW_LENGTH / skip handling). Grow-only,
+        // call-scoped users, freed with the context.
+        GLubyte* sw_tex_stage;
+        int sw_tex_stage_alloc;
         GLushort* sw_quads_indices;
         int sw_quads_indices_alloc;
         int sw_quads_indices_first;

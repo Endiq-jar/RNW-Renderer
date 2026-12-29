@@ -53,10 +53,50 @@ Runtime overrides (set before the library loads):
 | Env var | Effect |
 | --- | --- |
 | `LIBGL_BATCH=min-max` | Draw-call batching range; `0` disables batching |
+| `LIBGL_BATCHVERTS=n` | Soft cap (vertices) for one pending batch; `0` = unlimited (default 2,000,000) |
 | `LIBGL_PSA_FOLDER` | Writable folder for the precompiled-shader cache |
 | `LIBGL_NOBANNER` | Hide the startup banner |
 | `LIBGL_NOERROR` | `glGetError()` always returns `GL_NO_ERROR` (small speedup, less strict) |
 | `LIBGL_NOPSA` | Disable the precompiled-shader cache |
+
+### 🎛️ GPU vendor profiles
+
+Sky Wrapper detects the GPU vendor at startup (`glGetString(GL_VENDOR)`) and applies safe per-family defaults:
+
+| Vendor | Detected via | Batching default |
+| --- | --- | --- |
+| Mali (ARM) | `"ARM"` | on (4000) |
+| Adreno | `"Qualcomm"` | on (4000) |
+| PowerVR | `"Imagination Technologies"` | **off** (conservative) |
+| Unknown / other | — | on (4000) |
+
+Existing upstream per-vendor behavior (e.g. the Mali framebuffer-unbind workaround) is kept unchanged. Every profile value can be overridden per launch with the environment variables above.
+
+## 📊 Benchmarking
+
+> [!IMPORTANT]
+> Numbers below are **synthetic CPU micro-benchmarks** (allocator behavior in the batching hot loop, measured on the build machine, not a phone). They isolate the allocator/CPU overhead of one change and say nothing about GPU throughput. **No on-device numbers are claimed** - FPS, frame times, thermals and RAM must be measured on real hardware (see methodology below).
+
+Measured (micro-benchmark, 20,000 draws × 600 indices, x86-64 / glibc):
+
+| Pattern | CPU time |
+| --- | --- |
+| `malloc` + copy + `free` per draw (old) | 1.25–1.32 ms |
+| reusable scratch buffer (new) | 0.86–0.90 ms |
+| reduction | **~31%** of the measured allocator cost |
+
+Estimated (engineering judgment, not measured): fewer driver round-trips from framebuffer-bind caching, fewer shader recompiles from the Android PSA cache, and bounded batch memory should show up as improved 1%-low frame times rather than large average-FPS gains on mid-range devices; the biggest gains are expected on low-end devices with slow CPUs.
+
+Suggested on-device methodology (per GPU family: Mali, Adreno, PowerVR, low-RAM vs 4 GB+):
+
+1. Average FPS and **1% low** (e.g. `OSRTT`/GameBench-style overlay or `dumpsys gfxinfo` frame stats).
+2. Frame-time histogram, not just averages.
+3. CPU/GPU utilization (`dumpsys cpuinfo`, GPU governor counters).
+4. RSS/PSS before and after a 10-minute session (validates the batch cap and pooling).
+5. Sustained performance: 30-minute session, record when throttling starts (validates thermal behavior).
+6. Startup-to-menu and first-shader-compile time (validates the PSA cache; second run should be faster).
+7. Compare `LIBGL_BATCH=0` vs default vs `LIBGL_BATCH=100-4000`, and `LIBGL_BATCHVERTS=0` vs default, on the same build.
+8. Always validate the render output is unchanged (same scene screenshots) before trusting any FPS delta.
 
 > [!NOTE]
 > Real-world FPS and thermals depend on the device GPU/driver and the Minecraft version, renderer and mods used. There is no single universal "maximum FPS" configuration — the defaults above are a good baseline, and the overrides allow tuning per device and per modpack.

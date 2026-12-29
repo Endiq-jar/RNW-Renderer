@@ -26,6 +26,18 @@ Driver-overhead reductions inside the frame loop:
 
 3. Lazy CPU shadow copies for buffer objects: uniform / copy / texture-buffer / indirect buffers no longer duplicate every upload into a CPU-side shadow; the shadow is materialized on first CPU access (map, readback, buffer copy) and read back from the real ES buffer when possible. Array/element buffers (draw path) and pixel pack/unpack buffers (texture paths) keep eager shadows, and mapping/readback/emulation behavior is unchanged.
 
+# R0.4.5-sw.3
+
+Hardware profiles and batch bounds:
+
+1. GPU vendor detection extended: Adreno/Qualcomm GPUs are now detected (`VEND_QUALCOMM`, previously only Mali/ARM and PowerVR/Imagination were recognized).
+
+2. Vendor-aware batching defaults (still fully overridable with `LIBGL_BATCH`): PowerVR keeps batching **off** (conservative - old PowerVR GLES drivers are the most fragile); Mali, Adreno and unknown vendors default to batching on (4000).
+
+3. Soft pending-batch cap (`LIBGL_BATCHVERTS`, default 2,000,000 vertices, 0 = unlimited): a run of compatible draws can no longer grow one batch without bound - past the cap the batch is drawn and a new one starts. Bounds memory use and frame latency; render order is unchanged, so correctness is preserved. The cap applies to the single-draw entry points (`glDrawArrays`, `glDrawElements`, `glDrawRangeElements` and friends); `glMultiDraw*` calls accumulate within one call as before.
+
+4. Texture upload staging reuse: the `glTexSubImage2D` pixel-unpack row-fixup path reuses a per-context grow-only staging buffer instead of a fresh `malloc`/`free` per upload. The `glTexImage2D`/`glTexSubImage2D` format-conversion buffers were deliberately left untouched - their aliasing rules (`conv`/`pixels`/`datab` pointers) are intricate and the risk/benefit is poor since Minecraft mostly uploads textures at startup, not per frame.
+
 # R0.1.0
 
 1. Completely be able to run Minecraft Sodium mod correctly.

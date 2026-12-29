@@ -570,16 +570,25 @@ void initialize_gl4es() {
 #if defined(GL4ES_COMPILE_FOR_USE_IN_SHARED_LIB) && defined(AMIGAOS4) // temporary workaround for not-working envs
     globals4es.maxbatch = 40;
 #else
-    // Sky Wrapper: Minecraft: Java Edition (unmodified, no Sodium/Iris)
-    // issues large numbers of small consecutive glDrawArrays/glDrawElements
-    // calls per frame (chunk sections, entities). Batching them merges
-    // consecutive compatible draws into fewer GPU submissions and cuts
-    // driver-call overhead (upstream default was 0 = off). Fully
-    // overridable at runtime: LIBGL_BATCH=min-max, a single value (scaled
-    // x100), or LIBGL_BATCH=0 to disable. Mods that already batch/cull in
-    // Java may prefer LIBGL_BATCH=0.
-    globals4es.maxbatch = 4000;
+    // Sky Wrapper: vendor-aware batching default (env LIBGL_BATCH still
+    // overrides everything below). Defaults were chosen as safe baselines
+    // from driver-family behavior, not from a single device:
+    //  - PowerVR (VEND_IMGTEC): batching OFF. Old PowerVR GLES drivers are
+    //    the most fragile; upstream default (off) is the conservative choice.
+    //  - Mali (VEND_ARM) / Adreno (VEND_QUALCOMM) / unknown: batching ON
+    //    (4000). Vanilla Minecraft issues thousands of tiny consecutive
+    //    draw calls per frame; merging them cuts driver-call overhead.
+    //    Mods that already batch in Java can set LIBGL_BATCH=0.
+    if (hardext.vendor & VEND_IMGTEC)
+        globals4es.maxbatch = 0;
+    else
+        globals4es.maxbatch = 4000;
 #endif
+    // Sky Wrapper: soft cap for one pending batch (LIBGL_BATCHVERTS=n, 0
+    // disables). Bounds memory and latency when an app keeps issuing
+    // compatible draws - the batch is drawn once it exceeds n vertices
+    // instead of growing without bound (upstream had no cap).
+    GetEnvVarInt("LIBGL_BATCHVERTS", &globals4es.sw_batchvertcap, 2000000);
     globals4es.minbatch = 0;
     int tmp = 0, tmp2 = 0;
     switch (GetEnvVarFmt("LIBGL_BATCH", "%d-%d", &tmp, &tmp2)) {

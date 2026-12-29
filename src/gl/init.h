@@ -50,6 +50,12 @@ typedef struct _globals4es {
     int nohighp;
     int minbatch;
     int maxbatch;
+    // Sky Wrapper: soft cap (in vertices) for one pending batch. When the
+    // accumulated batch grows past this, it is flushed (drawn) instead of
+    // growing without bound - bounds memory use and frame latency when an
+    // app issues huge numbers of compatible small draws. 0 = unlimited
+    // (upstream behavior). Overridable with LIBGL_BATCHVERTS.
+    int sw_batchvertcap;
     int es;
     unsigned int esversion;
     int gl;

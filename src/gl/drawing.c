@@ -214,6 +214,21 @@ static bool sw_is_scratch_indices(const GLushort* p) {
     return p && p == glstate->sw_scratch_indices;
 }
 
+// Sky Wrapper: flush the pending batch once it grows past the soft vertex
+// cap (globals4es.sw_batchvertcap, LIBGL_BATCHVERTS). Compatible draws would
+// otherwise accumulate into one unbounded renderlist chain (memory growth +
+// latency). Drawing the batch early is always render-order correct - the
+// same list would have been drawn at the next incompatible command anyway.
+// Safe to call at any accumulate exit point: it is a no-op while a display
+// list is being compiled (gl4es_flush returns early) and when not batching.
+static void sw_flush_oversized_batch(void) {
+    if (!glstate->list.pending || glstate->list.compiling || !globals4es.sw_batchvertcap) return;
+    renderlist_t* l = glstate->list.active;
+    if (l && l->len >= globals4es.sw_batchvertcap) {
+        gl4es_flush();
+    }
+}
+
 // Cached quads->triangles index table (was a function-static shared between
 // all contexts upstream; now per-context, rebuilt with identical logic).
 static GLushort* sw_quads_indices(int realcount, int realfirst) {
@@ -608,6 +623,7 @@ void APIENTRY_GL4ES gl4es_glDrawRangeElements(GLenum mode, GLuint start, GLuint 
             if (list->vert) {
                 glstate->list.active = arrays_add_renderlist(list, mode, start, end + 1, sindices, count);
                 NewStage(glstate->list.active, STAGE_POSTDRAW);
+                sw_flush_oversized_batch();
                 return;
             }
         }
@@ -630,6 +646,7 @@ void APIENTRY_GL4ES gl4es_glDrawRangeElements(GLenum mode, GLuint start, GLuint 
         // end_renderlist(list);
 
         NewStage(glstate->list.active, STAGE_POSTDRAW);
+        sw_flush_oversized_batch();
         return;
     }
 
@@ -749,6 +766,7 @@ void APIENTRY_GL4ES gl4es_glDrawElements(GLenum mode, GLsizei count, GLenum type
             list = NewDrawStage(list, mode);
             glstate->list.active = arrays_add_renderlist(list, mode, min, max + 1, sindices, count);
             NewStage(glstate->list.active, STAGE_POSTDRAW);
+            sw_flush_oversized_batch();
             return;
         }
 
@@ -769,6 +787,7 @@ void APIENTRY_GL4ES gl4es_glDrawElements(GLenum mode, GLsizei count, GLenum type
         // end_renderlist(list);
 
         NewStage(glstate->list.active, STAGE_POSTDRAW);
+        sw_flush_oversized_batch();
         return;
     }
 
@@ -851,6 +870,7 @@ void APIENTRY_GL4ES gl4es_glDrawArrays(GLenum mode, GLint first, GLsizei count) 
             if (list->vert) {
                 glstate->list.active = arrays_add_renderlist(list, mode, first, count + first, NULL, 0);
                 NewStage(glstate->list.active, STAGE_POSTDRAW);
+                sw_flush_oversized_batch();
                 return;
             }
         }
@@ -858,6 +878,7 @@ void APIENTRY_GL4ES gl4es_glDrawArrays(GLenum mode, GLint first, GLsizei count) 
         NewStage(list, STAGE_DRAW);
         glstate->list.active = arrays_to_renderlist(list, mode, first, count + first);
         NewStage(glstate->list.active, STAGE_POSTDRAW);
+        sw_flush_oversized_batch();
         return;
     }
 

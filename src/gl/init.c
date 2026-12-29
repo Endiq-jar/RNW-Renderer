@@ -570,7 +570,15 @@ void initialize_gl4es() {
 #if defined(GL4ES_COMPILE_FOR_USE_IN_SHARED_LIB) && defined(AMIGAOS4) // temporary workaround for not-working envs
     globals4es.maxbatch = 40;
 #else
-    globals4es.maxbatch = 0;
+    // Sky Wrapper: Minecraft: Java Edition (unmodified, no Sodium/Iris)
+    // issues large numbers of small consecutive glDrawArrays/glDrawElements
+    // calls per frame (chunk sections, entities). Batching them merges
+    // consecutive compatible draws into fewer GPU submissions and cuts
+    // driver-call overhead (upstream default was 0 = off). Fully
+    // overridable at runtime: LIBGL_BATCH=min-max, a single value (scaled
+    // x100), or LIBGL_BATCH=0 to disable. Mods that already batch/cull in
+    // Java may prefer LIBGL_BATCH=0.
+    globals4es.maxbatch = 4000;
 #endif
     globals4es.minbatch = 0;
     int tmp = 0, tmp2 = 0;
@@ -746,16 +754,40 @@ void initialize_gl4es() {
         env(LIBGL_NOPSA, globals4es.nopsa, "Don't use PrecompiledShaderArchive");
         if (globals4es.nopsa == 0) {
             cwd[0] = '\0';
-            // TODO: What to do on ANDROID and EMSCRIPTEN?
+            // Android apps normally have no HOME env var, so without this
+            // fallback the on-disk precompiled-shader cache (PSA) never had a
+            // folder to write to and silently never activated (was an
+            // upstream TODO). Priority: explicit LIBGL_PSA_FOLDER override >
+            // HOME > TMPDIR. TMPDIR is only a best-effort fallback (some
+            // Android runtimes set it to the app's cache dir, some don't) -
+            // it costs nothing to try since GetEnvVar() just returns NULL if
+            // unset. It is NOT a substitute for the host app actually setting
+            // LIBGL_PSA_FOLDER to a real writable path (e.g.
+            // Context.getCacheDir()) before loading this library - that is
+            // the only way to *guarantee* the cache activates on every
+            // device. Shader compilation is expensive CPU work (heat); the
+            // PSA cache removes most of it on subsequent runs.
             const char* custom_psa = GetEnvVar("LIBGL_PSA_FOLDER");
-#ifdef __linux__
+#if defined(__ANDROID__)
+            // NOTE: __ANDROID__ must be tested first - it implies __linux__.
+            const char* home = GetEnvVar("HOME");
+            const char* tmpdir = GetEnvVar("TMPDIR");
+            if (custom_psa)
+                strcpy(cwd, custom_psa);
+            else if (home)
+                strcpy(cwd, home);
+            else if (tmpdir)
+                strcpy(cwd, tmpdir);
+            if (strlen(cwd))
+                if (cwd[strlen(cwd) - 1] != '/') strcat(cwd, "/");
+#elif defined(__linux__)
             const char* home = GetEnvVar("HOME");
             if (custom_psa)
                 strcpy(cwd, custom_psa);
             else if (home)
                 strcpy(cwd, home);
             if (strlen(cwd))
-                if (cwd[strlen(cwd)] != '/') strcat(cwd, "/");
+                if (cwd[strlen(cwd) - 1] != '/') strcat(cwd, "/");
 #elif defined AMIGAOS4
             if (custom_psa)
                 strcpy(cwd, custom_psa);

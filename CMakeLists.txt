@@ -11,8 +11,26 @@ project(sw)
     endif()
 
     if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
-        add_compile_options(-g0 -O3 -ffunction-sections -fdata-sections)
+        add_compile_options(
+            -g0
+            -O3
+            -ffunction-sections
+            -fdata-sections
+            -fomit-frame-pointer
+            -fmerge-all-constants
+        )
         add_link_options(-Wl,--gc-sections)
+
+        add_compile_definitions(
+            NDEBUG
+            # Compile out every SHUT_LOGD/LOGD/LOGE call site. Texture
+            # uploads, FBO rebinds, buffer binds, etc. all hit these
+            # printf()/write_log() paths per frame; skipping the formatting
+            # measurably cuts CPU time and heat on mobile devices. The
+            # one-line startup banner in build_info.c uses LogPrintf_NoPrefix
+            # directly and stays active (LIBGL_NOBANNER hides it at runtime).
+            GL4ES_SILENCE_MESSAGES
+        )
     elseif (CMAKE_CXX_COMPILER_ID MATCHES "MSVC")
         add_compile_options(/O2 /GL)
     endif()

@@ -4,6 +4,18 @@
 
 Build target: `sw` (`libsw.so`).
 
+# R0.4.5-sw.1
+
+Performance and thermal defaults (fork-specific, compared to upstream 0.4.5):
+
+1. Compile out per-frame debug logging in release builds (`GL4ES_SILENCE_MESSAGES`), keeping the one-line startup banner.
+
+2. Enable draw-call batching by default (`maxbatch = 4000`, `LIBGL_BATCH` overrides it).
+
+3. Activate the precompiled-shader cache (PSA) on Android via a `LIBGL_PSA_FOLDER` > `HOME` > `TMPDIR` folder fallback (was an upstream TODO, so the cache silently never activated on Android).
+
+4. Extra release-build optimization flags (`-fomit-frame-pointer`, `-fmerge-all-constants`, `NDEBUG`).
+
 # R0.1.0
 
 1. Completely be able to run Minecraft Sodium mod correctly.

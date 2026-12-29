@@ -39,6 +39,34 @@ The goal is to create a renderer that is:
 
 Features and APIs may change as development continues.
 
+## ⚡ Performance & thermals
+
+Sky Wrapper ships with several fork-specific, performance-oriented defaults (compared to upstream Krypton Wrapper / NG-GL4ES):
+
+- **Silenced per-call debug logging** — every per-frame `SHUT_LOGD`/`LOGD` call site (texture uploads, FBO rebinds, buffer binds, ...) is compiled out of release builds, removing repeated `printf`/log-file formatting work from the render loop. The one-line startup banner is kept.
+- **Aggressive build optimization** — `-O3`, link-time optimization (IPO/LTO), section GC (`-ffunction-sections` + `-Wl,--gc-sections`), omitted frame pointers, `NDEBUG`.
+- **Draw-call batching enabled by default** — vanilla Minecraft issues thousands of tiny consecutive draw calls per frame; Sky Wrapper merges consecutive compatible draws into fewer GPU submissions (upstream default was off).
+- **Precompiled-shader cache (PSA) activated on Android** — shader compilation is one of the biggest sources of stutter and heat; Sky Wrapper falls back to `HOME`/`TMPDIR` when `LIBGL_PSA_FOLDER` is not set, so the cache actually persists on Android (upstream left this as a TODO).
+
+Runtime overrides (set before the library loads):
+
+| Env var | Effect |
+| --- | --- |
+| `LIBGL_BATCH=min-max` | Draw-call batching range; `0` disables batching |
+| `LIBGL_PSA_FOLDER` | Writable folder for the precompiled-shader cache |
+| `LIBGL_NOBANNER` | Hide the startup banner |
+| `LIBGL_NOERROR` | `glGetError()` always returns `GL_NO_ERROR` (small speedup, less strict) |
+| `LIBGL_NOPSA` | Disable the precompiled-shader cache |
+
+> [!NOTE]
+> Real-world FPS and thermals depend on the device GPU/driver and the Minecraft version, renderer and mods used. There is no single universal "maximum FPS" configuration — the defaults above are a good baseline, and the overrides allow tuning per device and per modpack.
+
+## 🧩 Mod compatibility
+
+All shader-conversion backends from upstream are compiled in (glslang + SPIRV-Cross, the ARB vertex/fragment path, and the fixed-function pipeline emulator), and no compatibility feature is disabled by default. Upstream Krypton Wrapper 0.4.5 can run Minecraft with Sodium, Iris/OptiFine shader packs, and Modern UI (see upstream CHANGELOG), and Sky Wrapper keeps those code paths untouched.
+
+For maximum compatibility with mods that do their own batching/culling in Java (e.g. Sodium), run with `LIBGL_BATCH=0`. If a mod misbehaves, try toggling `LIBGL_NOERROR=1` — strict mods may instead want error reporting left on.
+
 ## 🤝 Contributing
 
 Contributions, optimizations, bug fixes, and experiments are welcome.

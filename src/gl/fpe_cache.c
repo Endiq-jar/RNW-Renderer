@@ -96,11 +96,19 @@ KHASH_MAP_INIT_FPE(psalist, psa_t*);
 typedef struct gl4es_psa_s {
     int size;
     int dirty;
+    // Sky Wrapper: number of new programs since the last on-disk flush.
+    // Used to persist the cache periodically mid-session, because on
+    // Android the host process is typically *killed* (launcher swipe-away,
+    // low-memory killer) rather than exiting cleanly - the shutdown
+    // destructor then never runs and the whole shader-compile cost of the
+    // session would be lost.
+    int new_entries;
     kh_psalist_t* cache;
 } gl4es_psa_t;
 
 static gl4es_psa_t* psa = NULL;
 static char* psa_name = NULL;
+static char* psa_name_tmp = NULL; // for atomic write (tmp + rename)
 
 void fpe_readPSA() {
     if (!psa || !psa_name) return;
@@ -171,46 +179,44 @@ void fpe_readPSA() {
     DBG(SHUT_LOGD("Loaded a PSA with %d Precompiled Programs\n", psa->size);)
 }
 
+// Sky Wrapper: write the PSA atomically - content goes to "<cache>.tmp"
+// first and is rename()d over the real file only when complete. rename()
+// within the same directory is atomic, so a process killed mid-write can
+// never leave a truncated/corrupt cache (the old file stays valid). On any
+// write failure the partial tmp file is removed and the dirty state is
+// kept, so the shutdown path (or the next periodic flush) retries.
 void fpe_writePSA() {
-    if (!psa || !psa_name) return;
+    if (!psa || !psa_name || !psa_name_tmp) return;
     if (!psa->dirty) return; // no need
-    FILE* f = fopen(psa_name, "wb");
+    FILE* f = fopen(psa_name_tmp, "wb");
     if (!f) return;
-    if (fwrite(PSA_SIGN, sizeof(PSA_SIGN), 1, f) != 1) {
-        fclose(f);
-        return; // to short
-    }
+    int ok = 1;
+    if (fwrite(PSA_SIGN, sizeof(PSA_SIGN), 1, f) != 1) ok = 0;
     int version = CACHE_VERSION;
-    if (fwrite(&version, sizeof(version), 1, f) != 1) {
-        fclose(f);
-        return;
-    }
+    if (ok && fwrite(&version, sizeof(version), 1, f) != 1) ok = 0;
     int sz_fpe = sizeof(fpe_state_t);
-    if (fwrite(&sz_fpe, sizeof(sz_fpe), 1, f) != 1) {
-        fclose(f);
-        return;
+    if (ok && fwrite(&sz_fpe, sizeof(sz_fpe), 1, f) != 1) ok = 0;
+    if (ok && fwrite(&psa->size, sizeof(psa->size), 1, f) != 1) ok = 0;
+    if (ok) {
+        psa_t* p;
+        kh_foreach_value(
+            psa->cache, p,
+            if (ok && fwrite(&p->state, sizeof(p->state), 1, f) != 1) ok = 0;
+            if (ok && fwrite(&p->format, sizeof(p->format), 1, f) != 1) ok = 0;
+            if (ok && fwrite(&p->size, sizeof(p->size), 1, f) != 1) ok = 0;
+            if (ok && fwrite(p->prog, p->size, 1, f) != 1) ok = 0;);
     }
-    if (fwrite(&psa->size, sizeof(psa->size), 1, f) != 1) {
-        fclose(f);
-        return;
-    }
-    psa_t* p;
-    kh_foreach_value(
-        psa->cache, p,
-        if (fwrite(&p->state, sizeof(p->state), 1, f) != 1) {
-            fclose(f);
-            return;
-        } if (fwrite(&p->format, sizeof(p->format), 1, f) != 1) {
-            fclose(f);
-            return;
-        } if (fwrite(&p->size, sizeof(p->size), 1, f) != 1) {
-            fclose(f);
-            return;
-        } if (fwrite(p->prog, p->size, 1, f) != 1) {
-            fclose(f);
-            return;
-        });
     fclose(f);
+    if (!ok) {
+        remove(psa_name_tmp); // don't leave a partial file behind
+        return;               // keep dirty: retry later
+    }
+    if (rename(psa_name_tmp, psa_name) != 0) {
+        remove(psa_name_tmp);
+        return; // keep dirty: retry later
+    }
+    psa->dirty = 0;
+    psa->new_entries = 0;
     DBG(SHUT_LOGD("Saved a PSA with %d Precompiled Programs\n", psa->size);)
 }
 
@@ -219,6 +225,14 @@ void fpe_InitPSA(const char* name) {
     psa = (gl4es_psa_t*)calloc(1, sizeof(gl4es_psa_t));
     psa->cache = kh_init(psalist);
     psa_name = strdup(name);
+    // Sky Wrapper: tmp path for the atomic write (same directory as the
+    // archive so rename() stays on one filesystem = atomic).
+    int len = strlen(name);
+    psa_name_tmp = (char*)malloc(len + 5);
+    if (psa_name_tmp) {
+        memcpy(psa_name_tmp, name, len);
+        memcpy(psa_name_tmp + len, ".tmp", 5);
+    }
 }
 
 void fpe_FreePSA() {
@@ -231,6 +245,13 @@ void fpe_FreePSA() {
     psa = NULL;
     free(psa_name);
     psa_name = NULL;
+    if (psa_name_tmp) {
+        // a leftover partial tmp file is useless - the real archive is
+        // always complete thanks to the atomic rename
+        remove(psa_name_tmp);
+        free(psa_name_tmp);
+        psa_name_tmp = NULL;
+    }
 }
 
 int fpe_GetProgramPSA(GLuint program, fpe_state_t* state) {
@@ -270,4 +291,15 @@ void fpe_AddProgramPSA(GLuint program, fpe_state_t* state) {
     kh_value(psa->cache, k) = p;
     // all done
     psa->size = kh_size(psa->cache);
+    // Sky Wrapper: flush the archive to disk once enough new programs have
+    // piled up. On Android the process is usually killed instead of exiting
+    // cleanly, so relying on the shutdown destructor alone loses the whole
+    // compile cost of the session. The threshold keeps this bounded: new
+    // shader states mostly appear during startup / first sessions, so this
+    // writes at most a few times per session (each write replaces the tmp
+    // file and renames it over the old one, see fpe_writePSA). Shaders that
+    // failed to binary-load get recompiled and replace their stale entry,
+    // so repeated flushes also self-heal the cache after driver updates.
+    psa->new_entries++;
+    if (psa->new_entries >= 16) fpe_writePSA();
 }

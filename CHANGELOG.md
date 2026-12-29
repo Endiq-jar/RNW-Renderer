@@ -38,6 +38,14 @@ Hardware profiles and batch bounds:
 
 4. Texture upload staging reuse: the `glTexSubImage2D` pixel-unpack row-fixup path reuses a per-context grow-only staging buffer instead of a fresh `malloc`/`free` per upload. The `glTexImage2D`/`glTexSubImage2D` format-conversion buffers were deliberately left untouched - their aliasing rules (`conv`/`pixels`/`datab` pointers) are intricate and the risk/benefit is poor since Minecraft mostly uploads textures at startup, not per frame.
 
+# R0.4.5-sw.4
+
+Shader cache persistence (faster loading and less stutter on every session after the first):
+
+1. The precompiled-shader archive (PSA) is now flushed to disk periodically during the session (every 16 newly compiled program binaries) instead of only at clean shutdown. Android host processes are typically *killed* (launcher swipe-away, low-memory killer), so the shutdown path never ran and the entire shader-compile cost of a session was lost - every session paid full shader compilation (load time, hitching, heat). Stale entries (e.g. after a driver update) self-heal: a failed binary load falls back to normal compilation and replaces the entry.
+
+2. PSA writes are atomic: content is written to `<cache>.tmp` and `rename()`d over the real file only when complete, so a process killed mid-write can no longer leave a truncated/corrupt cache. Write failures keep the dirty state and are retried.
+
 # R0.1.0
 
 1. Completely be able to run Minecraft Sodium mod correctly.

@@ -29,19 +29,26 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           # pinned glslang / SPIRV-Cross commits - reproducible builds
           submodules: recursive
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android NDK
         run: |
-          sdkmanager "platform-tools" \
+          set -e
+          # ubuntu-latest runners ship a preinstalled Android SDK with
+          # cmdline-tools (ANDROID_SDK_ROOT is already exported); no extra
+          # setup action needed.
+          echo "SDK root: ${ANDROID_SDK_ROOT}"
+          test -d "${ANDROID_SDK_ROOT}/cmdline-tools/latest"
+          yes | "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" \
             "platforms;android-21" \
-            "ndk;${NDK_VERSION}"
+            "ndk;${NDK_VERSION}" > sdkmanager.log 2>&1 || {
+              tail -30 sdkmanager.log
+              exit 1
+            }
 
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
 
@@ -67,18 +74,26 @@ jobs:
 
       - name: Configure
         run: |
+          set -o pipefail
           cmake -S . \
             -B "build-${{ matrix.abi }}" \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI="${{ matrix.abi }}" \
             -DANDROID_PLATFORM="${{ env.ANDROID_PLATFORM }}" \
-            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_BUILD_TYPE=Release 2>&1 | tee configure.log || {
+              grep -m5 -iE "error" configure.log | while IFS= read -r line; do echo "::error::$line"; done
+              exit 1
+            }
 
       - name: Build
         run: |
+          set -o pipefail
           cmake --build "build-${{ matrix.abi }}" \
             --target sw \
-            --parallel "$(nproc)"
+            --parallel "$(nproc)" 2>&1 | tee build.log || {
+              grep -m10 -E "error:|Error [0-9]" build.log | while IFS= read -r line; do echo "::error::$line"; done
+              exit 1
+            }
 
       - name: Locate output
         id: locate
@@ -117,7 +132,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           submodules: recursive
 
@@ -128,15 +143,23 @@ jobs:
 
       - name: Configure
         run: |
+          set -o pipefail
           cmake -S . \
             -B build-linux \
-            -DCMAKE_BUILD_TYPE=Release
+            -DCMAKE_BUILD_TYPE=Release 2>&1 | tee configure.log || {
+              grep -m5 -iE "error" configure.log | while IFS= read -r line; do echo "::error::$line"; done
+              exit 1
+            }
 
       - name: Build
         run: |
+          set -o pipefail
           cmake --build build-linux \
             --target sw \
-            --parallel "$(nproc)"
+            --parallel "$(nproc)" 2>&1 | tee build.log || {
+              grep -m10 -E "error:|Error [0-9]" build.log | while IFS= read -r line; do echo "::error::$line"; done
+              exit 1
+            }
 
       - name: Locate output
         id: locate

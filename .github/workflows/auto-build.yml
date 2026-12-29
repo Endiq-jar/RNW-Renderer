@@ -1,0 +1,210 @@
+name: Sky Wrapper Auto Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+  pull_request:
+    branches: [main]
+
+  workflow_dispatch:
+
+env:
+  NDK_VERSION: "28.2.13676358"
+  ANDROID_PLATFORM: "android-21"
+
+jobs:
+  build-android:
+    name: Android (${{ matrix.abi }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        abi:
+          - arm64-v8a
+          - armeabi-v7a
+          - x86_64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # pinned glslang / SPIRV-Cross commits - reproducible builds
+          submodules: recursive
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK
+        run: |
+          sdkmanager "platform-tools" \
+            "platforms;android-21" \
+            "ndk;${NDK_VERSION}"
+
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Verify NDK
+        run: |
+          echo "NDK: $ANDROID_NDK_HOME"
+
+          test -f \
+            "$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake"
+
+          test -f \
+            "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"
+
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version
+
+      - name: Cache CMake build directory
+        uses: actions/cache@v4
+        with:
+          path: build-${{ matrix.abi }}
+          key: ${{ runner.os }}-ndk${{ env.NDK_VERSION }}-${{ matrix.abi }}-${{ hashFiles('CMakeLists.txt', 'src/**', 'include/**', '3rdparty/**') }}
+          restore-keys: |
+            ${{ runner.os }}-ndk${{ env.NDK_VERSION }}-${{ matrix.abi }}-
+
+      - name: Configure
+        run: |
+          cmake -S . \
+            -B "build-${{ matrix.abi }}" \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI="${{ matrix.abi }}" \
+            -DANDROID_PLATFORM="${{ env.ANDROID_PLATFORM }}" \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: |
+          cmake --build "build-${{ matrix.abi }}" \
+            --target sw \
+            --parallel "$(nproc)"
+
+      - name: Locate output
+        id: locate
+        shell: bash
+        run: |
+          so_path="$(
+            find "build-${{ matrix.abi }}" \
+              -type f \
+              -name 'libsw.so' \
+              -print \
+              -quit
+          )"
+
+          if [ -z "$so_path" ]; then
+            echo "ERROR: libsw.so was not found."
+            echo "Build directory:"
+            find "build-${{ matrix.abi }}" \
+              -maxdepth 5 \
+              -type f | head -200
+            exit 1
+          fi
+
+          echo "Found: $so_path"
+          echo "so_path=$so_path" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libsw-android-${{ matrix.abi }}
+          path: ${{ steps.locate.outputs.so_path }}
+          if-no-files-found: error
+
+  build-linux:
+    name: Linux x86_64 (desktop)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev
+
+      - name: Configure
+        run: |
+          cmake -S . \
+            -B build-linux \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: |
+          cmake --build build-linux \
+            --target sw \
+            --parallel "$(nproc)"
+
+      - name: Locate output
+        id: locate
+        shell: bash
+        run: |
+          so_path="$(find build-linux -type f -name 'libsw.so' -print -quit)"
+
+          if [ -z "$so_path" ]; then
+            echo "ERROR: libsw.so was not found."
+            exit 1
+          fi
+
+          echo "Found: $so_path"
+          echo "so_path=$so_path" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libsw-linux-x86_64
+          path: ${{ steps.locate.outputs.so_path }}
+          if-no-files-found: error
+
+  release:
+    name: Package release ZIP
+    needs: [build-android, build-linux]
+    runs-on: ubuntu-latest
+
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Package
+        shell: bash
+        run: |
+          set -e
+
+          mkdir -p package
+
+          for d in artifacts/libsw-android-*; do
+            abi="${d##artifacts/libsw-android-}"
+            cp "$d/libsw.so" "package/libsw-$abi.so"
+          done
+
+          cp artifacts/libsw-linux-x86_64/libsw.so package/libsw-linux-x86_64.so
+
+          cp README.md CHANGELOG.md LICENSE package/ 2>/dev/null || true
+
+          zip -r "SkyWrapper-${GITHUB_REF_NAME}-libs.zip" package
+
+          echo "ZIP contents:"
+          unzip -l "SkyWrapper-${GITHUB_REF_NAME}-libs.zip"
+
+      - name: Upload release ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-zip
+          path: SkyWrapper-*-libs.zip
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: SkyWrapper-*-libs.zip
+          generate_release_notes: true

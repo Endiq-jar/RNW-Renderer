@@ -4,6 +4,7 @@
 
 # Sky Wrapper (SW)
 
+![Build](https://img.shields.io/github/actions/workflow/status/Endiq-jar/RNW-Renderer/auto-build.yml?style=for-the-badge&logo=githubactions&label=Build)
 ![Downloads](https://img.shields.io/github/downloads/Endiq-jar/RNW-Renderer/total?style=for-the-badge&logo=github)
 ![Release](https://img.shields.io/github/v/release/Endiq-jar/RNW-Renderer?style=for-the-badge)
 ![License](https://img.shields.io/github/license/Endiq-jar/RNW-Renderer?style=for-the-badge)

@@ -50,7 +50,7 @@ Sky Wrapper ships with several fork-specific, performance-oriented defaults (com
 
 - **Silenced per-call debug logging** — every per-frame `SHUT_LOGD`/`LOGD` call site (texture uploads, FBO rebinds, buffer binds, ...) is compiled out of release builds, removing repeated `printf`/log-file formatting work from the render loop. The one-line startup banner is kept.
 - **Aggressive build optimization** — `-O3`, link-time optimization (IPO/LTO), section GC (`-ffunction-sections` + `-Wl,--gc-sections`), omitted frame pointers, `NDEBUG`.
-- **Draw-call batching enabled by default** — vanilla Minecraft issues thousands of tiny consecutive draw calls per frame; Sky Wrapper merges consecutive compatible draws into fewer GPU submissions (upstream default was off).
+- **Draw-call batching enabled by default on every GPU ("one big batch")** — vanilla Minecraft issues thousands of tiny consecutive draw calls per frame; Sky Wrapper merges consecutive compatible draws into fewer GPU submissions (upstream default was off), with a batch size limit of 10000 vertices so larger chunk draws and modded geometry qualify too.
 - **Precompiled-shader cache (PSA) activated on Android** — shader compilation is one of the biggest sources of stutter and heat; Sky Wrapper falls back to `HOME`/`TMPDIR` when `LIBGL_PSA_FOLDER` is not set, so the cache actually persists on Android (upstream left this as a TODO).
 
 Runtime overrides (set before the library loads):
@@ -66,16 +66,16 @@ Runtime overrides (set before the library loads):
 
 ### 🎛️ GPU vendor profiles
 
-Sky Wrapper detects the GPU vendor at startup (`glGetString(GL_VENDOR)`) and applies safe per-family defaults:
+Sky Wrapper detects the GPU vendor at startup (`glGetString(GL_VENDOR)`) for driver-family workarounds. Draw-call batching is **on for every vendor** (limit 10000 vertices) — including PowerVR, where upstream kept it off:
 
 | Vendor | Detected via | Batching default |
 | --- | --- | --- |
-| Mali (ARM) | `"ARM"` | on (4000) |
-| Adreno | `"Qualcomm"` | on (4000) |
-| PowerVR | `"Imagination Technologies"` | **off** (conservative) |
-| Unknown / other | — | on (4000) |
+| Mali (ARM) | `"ARM"` | on (10000) |
+| Adreno | `"Qualcomm"` | on (10000) |
+| PowerVR | `"Imagination Technologies"` | on (10000) |
+| Unknown / other | — | on (10000) |
 
-Existing upstream per-vendor behavior (e.g. the Mali framebuffer-unbind workaround) is kept unchanged. Every profile value can be overridden per launch with the environment variables above.
+Existing upstream per-vendor behavior (e.g. the Mali framebuffer-unbind workaround, the 16-bit-depth preference on PowerVR) is kept unchanged. Every value can be overridden per launch with the environment variables above — `LIBGL_BATCH=0` restores fully unbatched rendering.
 
 ## 📊 Benchmarking
 

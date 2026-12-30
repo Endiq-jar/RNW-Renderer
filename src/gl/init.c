@@ -570,19 +570,17 @@ void initialize_gl4es() {
 #if defined(GL4ES_COMPILE_FOR_USE_IN_SHARED_LIB) && defined(AMIGAOS4) // temporary workaround for not-working envs
     globals4es.maxbatch = 40;
 #else
-    // Sky Wrapper: vendor-aware batching default (env LIBGL_BATCH still
-    // overrides everything below). Defaults were chosen as safe baselines
-    // from driver-family behavior, not from a single device:
-    //  - PowerVR (VEND_IMGTEC): batching OFF. Old PowerVR GLES drivers are
-    //    the most fragile; upstream default (off) is the conservative choice.
-    //  - Mali (VEND_ARM) / Adreno (VEND_QUALCOMM) / unknown: batching ON
-    //    (4000). Vanilla Minecraft issues thousands of tiny consecutive
-    //    draw calls per frame; merging them cuts driver-call overhead.
-    //    Mods that already batch in Java can set LIBGL_BATCH=0.
-    if (hardext.vendor & VEND_IMGTEC)
-        globals4es.maxbatch = 0;
-    else
-        globals4es.maxbatch = 4000;
+    // Sky Wrapper: batching ON for every GPU by default ("one big batch").
+    // Vanilla Minecraft issues thousands of tiny consecutive draw calls per
+    // frame; merging compatible ones cuts driver-call overhead sharply.
+    // The default batch size limit is raised to 10000 vertices so larger
+    // chunk draws and modded geometry qualify for merging too. Batching
+    // only merges *compatible* consecutive draws (same state/texture), so
+    // a bigger limit is safe; LIBGL_BATCHVERTS bounds the pending batch.
+    // Escape hatch: LIBGL_BATCH=0 disables batching entirely (keep it for
+    // mods that do their own batching, or if a driver misbehaves).
+    // LIBGL_BATCH=min-max still overrides everything below.
+    globals4es.maxbatch = 10000;
 #endif
     // Sky Wrapper: soft cap for one pending batch (LIBGL_BATCHVERTS=n, 0
     // disables). Bounds memory and latency when an app keeps issuing

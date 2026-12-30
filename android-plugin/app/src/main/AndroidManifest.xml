@@ -14,9 +14,10 @@
              apps for these manifest meta-data entries (PackageManager +
              ApplicationInfo.metaData), then load the declared libraries
              from this app's nativeLibraryDir and inject pojavEnv/boatEnv
-             when launching a game. Compatible with:
-               * Fold Craft Launcher family   (fclPlugin)
-               * ZalithLauncher 2 family      (zalithRendererPlugin)
+             when launching a game.
+             Launcher: Turtle.
+             Discovery keys: fclPlugin / zalithRendererPlugin (the standard
+             renderer-plugin meta-data keys).
              ============================================================ -->
         <meta-data android:name="fclPlugin" android:value="true" />
         <meta-data android:name="zalithRendererPlugin" android:value="true" />

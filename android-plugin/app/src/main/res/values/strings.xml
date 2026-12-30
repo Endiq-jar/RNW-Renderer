@@ -4,7 +4,7 @@
     <string name="hero_title">Sky Wrapper</string>
     <string name="hero_subtitle">Desktop OpenGL over OpenGL ES — launcher renderer plugin</string>
 
-    <string name="card_library_title">Renderer library</string>
+    <string name="card_library_title">Renderer build</string>
     <string name="card_library_name">libsw.so</string>
     <string name="card_library_desc">Desktop GL 2.x translated to OpenGL ES 3, with EGL in the same library. Built with per-GPU profiles, draw-call batching and FBO caching.</string>
 
@@ -13,11 +13,11 @@
 
     <string name="card_howto_title">How to use</string>
     <string name="howto_1">1 · Install this APK (allow “install unknown apps” if asked).</string>
-    <string name="howto_2">2 · Open your launcher (Fold Craft Launcher or ZalithLauncher 2 family) → Settings → Renderer.</string>
+    <string name="howto_2">2 · Open Turtle Launcher → Settings → Renderer.</string>
     <string name="howto_3">3 · Select Sky Wrapper from the renderer list and start the game.</string>
 
     <string name="card_path_title">Library path</string>
     <string name="path_hint">Tap to copy</string>
 
-    <string name="footer">Endiq · built on NG-GL4ES (BZLZHH) and gl4es (ptitSeb) — renderer plugin interface: Fold Craft Launcher / ZalithLauncher 2</string>
+    <string name="footer">Endiq · built on NG-GL4ES (BZLZHH) and gl4es (ptitSeb) — renderer plugin for Turtle Launcher</string>
 </resources>

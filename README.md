@@ -118,8 +118,9 @@ The auto-build also produces a **renderer plugin APK** (`SkyWrapper-Plugin-unive
 
 Compatible with:
 
-- **Fold Craft Launcher** family (`fclPlugin` meta-data)
-- **ZalithLauncher 2** family (`zalithRendererPlugin` meta-data)
+- **Turtle Launcher**
+
+(Announced via the standard `fclPlugin` / `zalithRendererPlugin` renderer-plugin meta-data keys, so any launcher that scans for those keys can pick it up too.)
 
 What the manifest declares:
 
@@ -129,7 +130,7 @@ What the manifest declares:
 | `des` | Human-readable description for the launcher's renderer picker |
 | `pojavEnv` / `boatEnv` | `POJAV_RENDERER=opengles2` — kept minimal on purpose; every `LIBGL_*` tuning knob stays available, so no mod-compatibility feature is disabled |
 
-Install: download the APK from CI artifacts (or a release), sideload it ("install unknown apps"), then open your launcher → **Settings → Renderer** → pick **Sky Wrapper**. The bundled app itself is a small info screen (version, packaged architectures, device status, library path) — it deliberately has no settings and no customization.
+Install: download the APK from CI artifacts (or a release), sideload it ("install unknown apps"), then open Turtle Launcher → **Settings → Renderer** → pick **Sky Wrapper**. The bundled app itself is a small info screen (version, packaged architectures, device status, library path) — it deliberately has no settings and no customization.
 
 ## 📦 CI artifacts
 

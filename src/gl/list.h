@@ -185,6 +185,10 @@ typedef struct _renderlist_t {
     int *shared_indices;
     GLushort *indices;
     unsigned int indice_cap;
+    // Sky Wrapper: 1 when list->indices points at the per-glstate reusable
+    // scratch buffer instead of an owned allocation, so free_renderlist()
+    // must not free() it (it is reused by the next draw call).
+    unsigned int indices_scratch;
     int maxtex;
     GLenum  merger_mode;
     int     cur_istart;     // used by glBegin/glEnd merger.

@@ -72,6 +72,46 @@ void bind_buffer(GLenum target, glbuffer_t* buff) {
     glbuffer_t** t = BUFF(target);
     if (t) *t = buff;
 }
+
+// ============================================================
+// Sky Wrapper: lazy CPU shadow copies
+// ============================================================
+glbuffer_t* getbuffer_buffer(GLenum target); // forward decl (defined below)
+
+// glbuffer_t->data is the CPU shadow used to emulate VBO content for the
+// compatibility layer (draw-path attribute/index fetches, mapping emulation,
+// readback). It is only *required* when something actually accesses buffer
+// content from the CPU. Buffers whose content is fully GPU-backed and whose
+// shadow nobody reads before a CPU access (uniform / copy / texture / indirect
+// buffers) defer the allocation and copy until that first access, and read
+// the content back from the real ES buffer when possible. ARRAY/ELEMENT
+// buffers (consumed by the draw path) and PIXEL_PACK/PIXEL_UNPACK buffers
+// (consumed directly by the texture paths) keep the eager shadow.
+static void sw_materialize_buffer(glbuffer_t* buff, int need_content) {
+    if (!buff || !buff->sw_lazy) return;
+    int lazy = buff->sw_lazy;
+    buff->sw_lazy = 0;
+    if (buff->data || buff->size <= 0) return;
+    buff->data = calloc(1, buff->size);
+    if (!buff->data) return;
+    if (!need_content || lazy != 1 || !buff->real_buffer || hardext.esversion < 3) return;
+    // read back the GPU-side content (ES3 core glMapBufferRange)
+    {
+        LOAD_GLES(glBindBuffer);
+        LOAD_GLES3(glMapBufferRange);
+        LOAD_GLES(glUnmapBuffer);
+        if (!gles_glMapBufferRange || !gles_glUnmapBuffer) return;
+        glbuffer_t* prev = getbuffer_buffer(buff->type);
+        GLuint prev_id = (prev) ? prev->real_buffer : 0;
+        bindBuffer(buff->type, buff->real_buffer);
+        void* ptr = gles_glMapBufferRange(buff->type, 0, buff->size, GL_MAP_READ_BIT);
+        if (ptr) {
+            memcpy(buff->data, ptr, buff->size);
+            gles_glUnmapBuffer(buff->type);
+        }
+        bindBuffer(buff->type, prev_id);
+    }
+}
 glbuffer_t* getbuffer_buffer(GLenum target) {
     glbuffer_t** t = BUFF(target);
     if (t) return *t;
@@ -232,16 +272,32 @@ void APIENTRY_GL4ES gl4es_glBufferData(GLenum target, GLsizeiptr size, const GLv
         DBG(SHUT_LOGD(" => real VBO %d\n", buff->real_buffer);)
     }
 
+    // Sky Wrapper: only maintain the CPU shadow eagerly when something needs
+    // it right away - the draw path consumes ARRAY/ELEMENT shadows, and the
+    // texture paths consume PIXEL_PACK/UNPACK shadows directly. Uniform /
+    // copy / texture / indirect buffers are GPU-backed; their shadow is
+    // materialized on first CPU access (see sw_materialize_buffer).
+    int sw_draw_or_pixel = (target == GL_ARRAY_BUFFER) || (target == GL_ELEMENT_ARRAY_BUFFER) ||
+                           (target == GL_PIXEL_PACK_BUFFER) || (target == GL_PIXEL_UNPACK_BUFFER);
+    // ARRAY/ELEMENT (draw path) and PIXEL_PACK/UNPACK (texture paths) always
+    // keep an eager shadow - their content is read directly from ->data.
+    // When the shadow is the only storage (no real ES buffer) and there is
+    // data to copy, it must exist right away as well. Everything else
+    // (GPU-backed uniform / copy / texture / indirect buffers) is lazy.
+    int sw_eager = sw_draw_or_pixel || ((data != NULL) && !go_real);
     if (buff->data && buff->size < size) {
         free(buff->data);
         buff->data = NULL;
     }
-    if (!buff->data) buff->data = malloc(size);
+    if (sw_eager && !buff->data) buff->data = malloc(size);
     buff->size = size;
     buff->usage = usage;
     DBG(SHUT_LOGD("\t buff->data = %p (size=%zd)\n", buff->data, size);)
     buff->access = GL_READ_WRITE;
-    if (data) memcpy(buff->data, data, size);
+    // shadow exists and new data is NULL: upstream kept the old content, so
+    // the buffer stays eagerly shadowed; otherwise a missing shadow is lazy.
+    buff->sw_lazy = (!buff->data) ? ((data) ? 1 : 2) : 0;
+    if (data && buff->data) memcpy(buff->data, data, size);
     // update binded VA
     for (int i = 0; i < hardext.maxvattrib; ++i) {
         vertexattrib_t* v = &glstate->vao->vertexattrib[i];
@@ -290,11 +346,20 @@ void APIENTRY_GL4ES gl4es_glNamedBufferData(GLuint buffer, GLsizeiptr size, cons
         gles_glBufferData(buff->type, size, data, usage);
     }
 
+    // Sky Wrapper: lazy CPU shadow (see gl4es_glBufferData).
+    int sw_draw_or_pixel = (buff->type == GL_ARRAY_BUFFER) || (buff->type == GL_ELEMENT_ARRAY_BUFFER) ||
+                           (buff->type == GL_PIXEL_PACK_BUFFER) || (buff->type == GL_PIXEL_UNPACK_BUFFER);
+    // Sky Wrapper: lazy CPU shadow (see gl4es_glBufferData).
+    int sw_eager = sw_draw_or_pixel || ((data != NULL) && !go_real);
     buff->size = size;
     buff->usage = usage;
-    buff->data = malloc(size);
+    if (sw_eager)
+        buff->data = malloc(size);
+    else
+        buff->data = NULL;
     buff->access = GL_READ_WRITE;
-    if (data) memcpy(buff->data, data, size);
+    buff->sw_lazy = (!buff->data) ? ((data) ? 1 : 2) : 0;
+    if (data && buff->data) memcpy(buff->data, data, size);
     // update binded VA
     for (int i = 0; i < hardext.maxvattrib; ++i) {
         vertexattrib_t* v = &glstate->vao->vertexattrib[i];
@@ -336,7 +401,12 @@ void APIENTRY_GL4ES gl4es_glBufferSubData(GLenum target, GLintptr offset, GLsize
         gles_glBufferSubData(target, offset, size, data);
     }
 
-    memcpy((char*)buff->data + offset, data, size);
+    // Sky Wrapper: materialize the lazy shadow if needed. A plain zeroed
+    // allocation is enough here (the written range is fully overwritten; the
+    // rest of the content was never CPU-visible before), except when the
+    // shadow was deferred while GPU content exists (lazy==1) - then read back.
+    if (!buff->data) sw_materialize_buffer(buff, buff->sw_lazy == 1 ? 1 : 0);
+    if (buff->data) memcpy((char*)buff->data + offset, data, size);
     noerrorShim();
 }
 void APIENTRY_GL4ES gl4es_glNamedBufferSubData(GLuint buffer, GLintptr offset, GLsizeiptr size, const GLvoid* data) {
@@ -362,7 +432,9 @@ void APIENTRY_GL4ES gl4es_glNamedBufferSubData(GLuint buffer, GLintptr offset, G
         bindBuffer(buff->type, buff->real_buffer);
         gles_glBufferSubData(buff->type, offset, size, data);
     }
-    memcpy((char*)buff->data + offset, data, size);
+    // Sky Wrapper: materialize the lazy shadow if needed (see gl4es_glBufferSubData).
+    if (!buff->data) sw_materialize_buffer(buff, buff->sw_lazy == 1 ? 1 : 0);
+    if (buff->data) memcpy((char*)buff->data + offset, data, size);
     noerrorShim();
 }
 
@@ -502,6 +574,8 @@ void* APIENTRY_GL4ES gl4es_glMapBuffer(GLenum target, GLenum access) {
     buff->access = access; // not used
     buff->mapped = 1;
     buff->ranged = 0;
+    // Sky Wrapper: the mapping exposes the CPU shadow - materialize it.
+    sw_materialize_buffer(buff, 1);
     noerrorShim();
     return buff->data; // Not nice, should do some copy or something probably
 }
@@ -520,6 +594,8 @@ void* APIENTRY_GL4ES gl4es_glMapNamedBuffer(GLuint buffer, GLenum access) {
     buff->access = access; // not used
     buff->mapped = 1;
     buff->ranged = 0;
+    // Sky Wrapper: the mapping exposes the CPU shadow - materialize it.
+    sw_materialize_buffer(buff, 1);
     noerrorShim();
     return buff->data; // Not nice, should do some copy or something probably
 }
@@ -629,7 +705,9 @@ void APIENTRY_GL4ES gl4es_glGetBufferSubData(GLenum target, GLintptr offset, GLs
     if (buff == NULL)
         return; // Should generate an error!
                 // TODO, check parameter consistancie
-    memcpy(data, (char*)buff->data + offset, size);
+    // Sky Wrapper: materialize the lazy shadow (read back GPU content).
+    sw_materialize_buffer(buff, 1);
+    if (buff->data) memcpy(data, (char*)buff->data + offset, size);
     noerrorShim();
 }
 void APIENTRY_GL4ES gl4es_glGetNamedBufferSubData(GLuint buffer, GLintptr offset, GLsizeiptr size, GLvoid* data) {
@@ -639,7 +717,9 @@ void APIENTRY_GL4ES gl4es_glGetNamedBufferSubData(GLuint buffer, GLintptr offset
     if (buff == NULL)
         return; // Should generate an error!
                 // TODO, check parameter consistancie
-    memcpy(data, (char*)buff->data + offset, size);
+    // Sky Wrapper: materialize the lazy shadow (read back GPU content).
+    sw_materialize_buffer(buff, 1);
+    if (buff->data) memcpy(data, (char*)buff->data + offset, size);
     noerrorShim();
 }
 
@@ -697,6 +777,8 @@ void* APIENTRY_GL4ES gl4es_glMapBufferRange(GLenum target, GLintptr offset, GLsi
     buff->ranged = 1;
     buff->offset = offset;
     buff->length = length;
+    // Sky Wrapper: the mapping exposes the CPU shadow - materialize it.
+    sw_materialize_buffer(buff, 1);
     noerrorShim();
     uintptr_t ret = (uintptr_t)buff->data;
     ret += offset;
@@ -759,7 +841,11 @@ void APIENTRY_GL4ES gl4es_glCopyBufferSubData(GLenum readTarget, GLenum writeTar
         return;
     }
 
-    memcpy((char*)writebuff->data + writeOffset, (char*)readbuff->data + readOffset, size);
+    // Sky Wrapper: materialize both shadows (read side read back from GPU).
+    sw_materialize_buffer(readbuff, 1);
+    sw_materialize_buffer(writebuff, 1);
+    if (writebuff->data && readbuff->data)
+        memcpy((char*)writebuff->data + writeOffset, (char*)readbuff->data + readOffset, size);
 
     if (writebuff->real_buffer &&
         (writebuff->type == GL_ARRAY_BUFFER || writebuff->type == GL_ELEMENT_ARRAY_BUFFER ||
@@ -828,6 +914,8 @@ void APIENTRY_GL4ES gl4es_glBindBufferRange(GLenum target, GLuint index, GLuint 
             gles_glBindBuffer(target, buff->real_buffer);
 
             LOAD_GLES(glBufferData);
+            // Sky Wrapper: the upload reads the CPU shadow - materialize it.
+            sw_materialize_buffer(buff, 1);
             gles_glBufferData(target, buff->size, buff->data, buff->usage);
 
         } else {

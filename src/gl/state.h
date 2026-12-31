@@ -265,6 +265,15 @@ typedef struct {
     GLenum fb_status;
     int internal;
 
+    // Sky Wrapper: native ES-side framebuffer binding cache. Tracks what
+    // binding was last actually issued to the driver per target (GL_FRAMEBUFFER
+    // counts for both), so repeated binds of the same framebuffer become
+    // no-ops instead of driver round-trips. Zeroed on glstate creation, which
+    // is correct: a freshly created context natively binds the default
+    // framebuffer (0) for both read and draw.
+    GLuint es_read_fbo;
+    GLuint es_draw_fbo;
+
     oldfbos_t* old;
 } fbo_t;
 

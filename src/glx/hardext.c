@@ -466,6 +466,12 @@ void GetHardwareExtensions(int notest) {
         hardext.vendor = VEND_ARM;
     else if (strstr(vendor, "Imagination Technologies"))
         hardext.vendor = VEND_IMGTEC;
+    // Sky Wrapper: Adreno drivers report GL_VENDOR as "Qualcomm". The
+    // renderer string carries the actual GPU name ("Adreno (TM)XYZ"), but
+    // vendor-level granularity is enough for the performance profiles and
+    // avoids renderer-string parsing that differs across driver versions.
+    else if (strstr(vendor, "Qualcomm"))
+        hardext.vendor = VEND_QUALCOMM;
     if (hardext.esversion > 1) {
         if (testGLSL("#version 120", 1)) hardext.glsl120 = 1;
         if (testGLSL("#version 300 es", 0)) hardext.glsl300es = 1;

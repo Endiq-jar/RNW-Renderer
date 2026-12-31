@@ -1,0 +1,19 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+// Even with zero app dependencies, AGP resolves the aapt2 build tool from
+// here, so repositories must be declared.
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "SkyWrapperPlugin"
+include ':app'

@@ -269,7 +269,8 @@ extern "C"
             LOAD_EGL(eglGetProcAddress);                                                                               \
             if (gles != NULL) {                                                                                        \
                 name##_PTR origin = (name##_PTR)egl_eglGetProcAddress(#name);                                          \
-                gles_##name = (name##_PTR)(origin ? origin : egl_eglGetProcAddress(#name "EXT"));                      \
+                /* cast both branches to the same pointer type: a conditional expression mixing function-pointer types is a hard error with GCC 14+ */ \
+                gles_##name = (name##_PTR)(origin ? origin : (name##_PTR)egl_eglGetProcAddress(#name "EXT"));          \
             }                                                                                                          \
             WARN_NULL(gles_##name);                                                                                    \
         }                                                                                                              \

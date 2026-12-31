@@ -139,20 +139,20 @@ void APIENTRY_GL4ES gl4es_glCopyTexImage2D(GLenum target, GLint level, GLenum in
         gles_glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prevDrawFBO);
         GLuint tempDrawFBO;
         gles_glGenFramebuffers(1, &tempDrawFBO);
-        gles_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, tempDrawFBO);
+        gles_bind_fbo_cached(GL_DRAW_FRAMEBUFFER, tempDrawFBO);
         GLint currentTex;
         gles_glGetIntegerv(get_binding_for_target(target), &currentTex);
         gles_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, target, currentTex, level);
 
         if (gles_glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
             gles_glDeleteFramebuffers(1, &tempDrawFBO);
-            gles_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prevDrawFBO);
+            gles_bind_fbo_cached(GL_DRAW_FRAMEBUFFER, prevDrawFBO);
             return;
         }
 
         gles_glBlitFramebuffer(x, y, x + width, y + height, 0, 0, width, height, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 
-        gles_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prevDrawFBO);
+        gles_bind_fbo_cached(GL_DRAW_FRAMEBUFFER, prevDrawFBO);
         gles_glDeleteFramebuffers(1, &tempDrawFBO);
     }
 
@@ -256,7 +256,7 @@ void APIENTRY_GL4ES gl4es_glCopyTexSubImage2D(GLenum target, GLint level, GLint 
 
             GLuint tempDrawFBO;
             gles_glGenFramebuffers(1, &tempDrawFBO);
-            gles_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, tempDrawFBO);
+            gles_bind_fbo_cached(GL_DRAW_FRAMEBUFFER, tempDrawFBO);
 
             GLint currentTex;
             gles_glGetIntegerv(get_binding_for_target(target), &currentTex);
@@ -264,14 +264,14 @@ void APIENTRY_GL4ES gl4es_glCopyTexSubImage2D(GLenum target, GLint level, GLint 
 
             if (gles_glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
                 gles_glDeleteFramebuffers(1, &tempDrawFBO);
-                gles_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prevDrawFBO);
+                gles_bind_fbo_cached(GL_DRAW_FRAMEBUFFER, prevDrawFBO);
                 return;
             }
 
             gles_glBlitFramebuffer(x, y, x + width, y + height, xoffset, yoffset, xoffset + width, yoffset + height,
                                    GL_DEPTH_BUFFER_BIT, GL_NEAREST);
 
-            gles_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, prevDrawFBO);
+            gles_bind_fbo_cached(GL_DRAW_FRAMEBUFFER, prevDrawFBO);
             gles_glDeleteFramebuffers(1, &tempDrawFBO);
         }
     }

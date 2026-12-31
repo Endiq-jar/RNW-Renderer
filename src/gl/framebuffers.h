@@ -54,6 +54,14 @@ void unbindMainFBO();
 void readfboBegin();
 void readfboEnd();
 
+// Sky Wrapper: cached native framebuffer bind. Issues gles_glBindFramebuffer
+// only when the native binding for that target actually changes; tracks
+// glstate->fbo.es_read_fbo / es_draw_fbo. Returns 1 when a native bind was
+// issued, 0 when it was skipped as redundant. Context changes are covered:
+// every glstate_t is per-context and zero-initialized, matching a fresh
+// context's native default binding (0).
+int gles_bind_fbo_cached(GLenum target, GLuint fbo);
+
 GLuint gl4es_getCurrentFBO();
 void gl4es_setCurrentFBO();
 

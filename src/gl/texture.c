@@ -18,6 +18,21 @@
 #include "pixel.h"
 #include "raster.h"
 
+// Sky Wrapper: reusable staging buffer for texture-upload pixel fixups
+// (UNPACK_ROW_LENGTH / UNPACK_SKIP_* row re-packing). Grow-only and reused
+// across uploads; each user consumes the data within its own call, so no
+// explicit free is needed (buffer is released with the glstate). Returns
+// NULL when (re)allocation fails - callers keep their fallback behavior.
+static GLubyte* sw_tex_staging(size_t bytes) {
+    if ((size_t)glstate->sw_tex_stage_alloc < bytes) {
+        GLubyte* p = (GLubyte*)realloc(glstate->sw_tex_stage, bytes);
+        if (!p) return NULL;
+        glstate->sw_tex_stage = p;
+        glstate->sw_tex_stage_alloc = bytes;
+    }
+    return glstate->sw_tex_stage;
+}
+
 // #define DEBUG
 #ifdef DEBUG
 #define DBG(a) a
@@ -2476,9 +2491,12 @@ void APIENTRY_GL4ES gl4es_glTexSubImage2D(GLenum target, GLint level, GLint xoff
             return;
         }
 
-        temp_pixels = (GLubyte*)malloc(total_dst);
+        // Sky Wrapper: reusable per-context staging instead of a fresh
+        // malloc per upload (content is fully rewritten below and consumed
+        // by the gles_glTexSubImage2D call before the function returns).
+        temp_pixels = sw_tex_staging(total_dst);
         if (!temp_pixels) {
-            DBGLOGD("LIBGL: malloc failed in glTexSubImage2D (bytes=%zu)\n", total_dst);
+            DBGLOGD("LIBGL: staging alloc failed in glTexSubImage2D (bytes=%zu)\n", total_dst);
             return;
         }
 
@@ -2498,7 +2516,8 @@ void APIENTRY_GL4ES gl4es_glTexSubImage2D(GLenum target, GLint level, GLint xoff
     LOAD_GLES2(glTexSubImage2D);
     gles_glTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, (const GLvoid*)pixels_src);
 
-    if (temp_pixels) free(temp_pixels);
+    // Sky Wrapper: temp_pixels comes from the reusable staging buffer - no
+    // free (it is released with the context).
 }
 
 // 1d stubs

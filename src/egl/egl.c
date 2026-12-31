@@ -167,7 +167,10 @@ EGLDisplay gl4es_eglGetCurrentDisplay(void) {
 EGLDisplay gl4es_eglGetPlatformDisplay(EGLenum platform, void *native_display, const EGLAttrib *attrib_list) {
     LOAD_EGL_EXT(eglGetPlatformDisplay);
     if (egl_eglGetPlatformDisplay)
-        return egl_eglGetPlatformDisplay(platform, native_display, attrib_list);
+        // the EXT-loaded entry point takes an EGLint list while the public
+        // EGL 1.5 signature uses EGLAttrib; cast for GCC 14 (which makes
+        // -Wincompatible-pointer-types a hard error)
+        return egl_eglGetPlatformDisplay(platform, native_display, (const EGLint *)attrib_list);
     else {
         LOAD_EGL(eglGetDisplay);
         return egl_eglGetDisplay((EGLNativeDisplayType)native_display);

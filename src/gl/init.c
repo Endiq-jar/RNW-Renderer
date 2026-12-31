@@ -78,7 +78,7 @@ void set_getprocaddress(void*(APIENTRY_GL4ES* new_proc_address)(const char*)) {
 }
 
 void init_internal_glDrawElementsBaseVertex();
-void initialize_ng_gl4es() {
+void initialize_sw() {
     /*
     int enableANGLE = config_get_int("enableANGLE");
     globals4es.enableANGLE = enableANGLE;
@@ -117,11 +117,11 @@ void initialize_gl4es() {
     }
 
     clear_log();
-    SHUT_LOGD("Initialising Native Wrapper")
+    SHUT_LOGD("Initialising Sky Wrapper")
 
     config_refresh();
 
-    initialize_ng_gl4es();
+    initialize_sw();
 
 #ifdef BUILD_WINDOWS_DLL
     if (!dll_inited) {
@@ -263,7 +263,16 @@ void initialize_gl4es() {
         break;
     default:
         // automatic GL version selection
-        globals4es.gl = (globals4es.es == 1) ? 15 : 31;
+        if (globals4es.es == 1)
+            globals4es.gl = 15;
+        else if (hardext.esversion >= 3)
+            // MC 1.17 -> 26.4.1 request a desktop GL 3.2 core context and
+            // LWJGL exposes its GL32 capabilities only when the reported
+            // version string is >= 3.2, so target 3.2 (not 3.1) on GLES3
+            // hardware. LIBGL_GL still overrides this.
+            globals4es.gl = 32;
+        else
+            globals4es.gl = 31;
         break;
     }
 
@@ -435,14 +444,14 @@ void initialize_gl4es() {
 
     if (env_version) {
         snprintf(globals4es.version, 64,
-                 globals4es.use_mc_color == 1 ? "%s §aNative Wrapper %s%s%d.%d.%d%s§r"
-                                              : "%s Native Wrapper %s%s%d.%d.%d%s",
+                 globals4es.use_mc_color == 1 ? "%s §aSky Wrapper %s%s%d.%d.%d%s§r"
+                                              : "%s Sky Wrapper %s%s%d.%d.%d%s",
                  env_version, version_color, VERSION_TYPE, MAJOR, MINOR, REVISION, VERSION_SUFFIX);
         SHUT_LOGD("Targeting OpenGL %s", env_version);
     } else {
         snprintf(globals4es.version, 64,
-                 globals4es.use_mc_color == 1 ? "%d.%d §aNative Wrapper %s%s%d.%d.%d%s§r"
-                                              : "%d.%d Native Wrapper %s%s%d.%d.%d%s",
+                 globals4es.use_mc_color == 1 ? "%d.%d §aSky Wrapper %s%s%d.%d.%d%s§r"
+                                              : "%d.%d Sky Wrapper %s%s%d.%d.%d%s",
                  globals4es.gl / 10, globals4es.gl % 10, version_color, VERSION_TYPE, MAJOR, MINOR, REVISION,
                  VERSION_SUFFIX);
         SHUT_LOGD("Targeting OpenGL %d.%d", globals4es.gl / 10, globals4es.gl % 10);
@@ -570,18 +579,23 @@ void initialize_gl4es() {
 #if defined(GL4ES_COMPILE_FOR_USE_IN_SHARED_LIB) && defined(AMIGAOS4) // temporary workaround for not-working envs
     globals4es.maxbatch = 40;
 #else
-    // Minecraft: Java Edition (unmodified, no Sodium/Iris) issues large
-    // numbers of small consecutive glDrawArrays/glDrawElements calls per
-    // frame (chunk sections, entities). Batching them merges consecutive
-    // compatible draws into fewer GPU submissions and cuts driver
-    // call overhead. Was 0 (off) by default upstream; still fully
-    // overridable at runtime with LIBGL_BATCH=min-max or LIBGL_BATCH=0
-    // to disable. NOTE: mods that already do their own batching/culling
-    // in Java (e.g. Sodium) explicitly do not support running under a
-    // GL translation layer like this one, so this default should only
-    // help the vanilla-renderer case.
-    globals4es.maxbatch = 4000;
+    // Sky Wrapper: batching ON for every GPU by default ("one big batch").
+    // Vanilla Minecraft issues thousands of tiny consecutive draw calls per
+    // frame; merging compatible ones cuts driver-call overhead sharply.
+    // The default batch size limit is raised to 10000 vertices so larger
+    // chunk draws and modded geometry qualify for merging too. Batching
+    // only merges *compatible* consecutive draws (same state/texture), so
+    // a bigger limit is safe; LIBGL_BATCHVERTS bounds the pending batch.
+    // Escape hatch: LIBGL_BATCH=0 disables batching entirely (keep it for
+    // mods that do their own batching, or if a driver misbehaves).
+    // LIBGL_BATCH=min-max still overrides everything below.
+    globals4es.maxbatch = 10000;
 #endif
+    // Sky Wrapper: soft cap for one pending batch (LIBGL_BATCHVERTS=n, 0
+    // disables). Bounds memory and latency when an app keeps issuing
+    // compatible draws - the batch is drawn once it exceeds n vertices
+    // instead of growing without bound (upstream had no cap).
+    GetEnvVarInt("LIBGL_BATCHVERTS", &globals4es.sw_batchvertcap, 2000000);
     globals4es.minbatch = 0;
     int tmp = 0, tmp2 = 0;
     switch (GetEnvVarFmt("LIBGL_BATCH", "%d-%d", &tmp, &tmp2)) {
@@ -756,19 +770,22 @@ void initialize_gl4es() {
         env(LIBGL_NOPSA, globals4es.nopsa, "Don't use PrecompiledShaderArchive");
         if (globals4es.nopsa == 0) {
             cwd[0] = '\0';
-            const char* custom_psa = GetEnvVar("LIBGL_PSA_FOLDER");
-#if defined(__ANDROID__)
             // Android apps normally have no HOME env var, so without this
             // fallback the on-disk precompiled-shader cache (PSA) never had a
-            // folder to write to and silently never activated (was a TODO).
-            // Priority: explicit LIBGL_PSA_FOLDER override > HOME > TMPDIR.
-            // TMPDIR is a best-effort extra fallback (some Android runtimes
-            // set it to the app's cache dir, some don't) - it costs nothing
-            // to try since GetEnvVar() just returns NULL if unset. It is NOT
-            // a substitute for the host app actually setting LIBGL_PSA_FOLDER
-            // to a real writable path (e.g. Context.getCacheDir()) before
-            // loading this library - that is the only way to *guarantee* the
-            // cache activates on every device.
+            // folder to write to and silently never activated (was an
+            // upstream TODO). Priority: explicit LIBGL_PSA_FOLDER override >
+            // HOME > TMPDIR. TMPDIR is only a best-effort fallback (some
+            // Android runtimes set it to the app's cache dir, some don't) -
+            // it costs nothing to try since GetEnvVar() just returns NULL if
+            // unset. It is NOT a substitute for the host app actually setting
+            // LIBGL_PSA_FOLDER to a real writable path (e.g.
+            // Context.getCacheDir()) before loading this library - that is
+            // the only way to *guarantee* the cache activates on every
+            // device. Shader compilation is expensive CPU work (heat); the
+            // PSA cache removes most of it on subsequent runs.
+            const char* custom_psa = GetEnvVar("LIBGL_PSA_FOLDER");
+#if defined(__ANDROID__)
+            // NOTE: __ANDROID__ must be tested first - it implies __linux__.
             const char* home = GetEnvVar("HOME");
             const char* tmpdir = GetEnvVar("TMPDIR");
             if (custom_psa)

@@ -507,8 +507,16 @@ int first_three_lines_contains_BSL(const char* text) {
             size_t len = p - line_start + (*(p + 1) == '\0' ? 1 : 0);
 
             if (len > 0) {
-                if (memmem(line_start, len, "BSL", 3) != NULL) {
-                    return 1;
+                // portable replacement for memmem() (a GNU extension that
+                // is not declared in standard headers on all platforms and
+                // is a hard implicit-declaration error with GCC 14+); the
+                // scanned lines are the first three shader lines, so a
+                // naive scan is trivially cheap.
+                const char* const lend = line_start + len;
+                for (const char* q = line_start; q + 3 <= lend; ++q) {
+                    if (q[0] == 'B' && q[1] == 'S' && q[2] == 'L') {
+                        return 1;
+                    }
                 }
             }
 

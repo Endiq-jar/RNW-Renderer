@@ -38,6 +38,14 @@ The goal is to create a renderer that is:
 - Easy to modify
 - Easy to fork
 
+## 🎯 Supported Minecraft versions
+
+**Minecraft 1.17 → 26.4.1** (the plugin declares this range to the launcher via the Renderer Plugin V2 `minMCVer` / `maxMCVer` fields).
+
+Why the range starts at 1.17: Minecraft 1.17 raised the rendering requirement to a desktop **OpenGL 3.2 core profile** context, and LWJGL only exposes its GL32 capabilities when the reported version string is ≥ 3.2. Sky Wrapper therefore targets **GL 3.2 by default on OpenGL ES 3 hardware** (previous forks targeted GL 3.1, which made every 1.17+ version fail at context creation with *"Asked for unsupported context version 3.2"*). `LIBGL_GL` still overrides the target when needed.
+
+Versions older than 1.17 also work — the fixed-function-emulator, ARB-shader and GLSL-120 conversion paths are all compiled in — they're just outside the declared plugin range.
+
 ## 🏗️ Status
 
 > 🚧 Sky Wrapper is currently in development.
@@ -129,6 +137,7 @@ What the manifest declares:
 | `renderer` | `Sky Wrapper:libsw.so:libsw.so` — libsw provides both the desktop-GL API and EGL in one library |
 | `des` | Human-readable description for the launcher's renderer picker |
 | `pojavEnv` / `boatEnv` | `POJAV_RENDERER=opengles2` — kept minimal on purpose; every `LIBGL_*` tuning knob stays available, so no mod-compatibility feature is disabled |
+| `fclPlugin_V2` | Renderer Plugin V2 config (JSON): renderer id, GL/EGL library paths, and the declared Minecraft version range **`minMCVer` 1.17 → `maxMCVer` 26.4.1** |
 
 Install: download the APK from CI artifacts (or a release), sideload it ("install unknown apps"), then open Turtle Launcher → **Settings → Renderer** → pick **Sky Wrapper**. The bundled app itself is a small info screen (version, packaged architectures, device status, library path) — it deliberately has no settings and no customization.
 

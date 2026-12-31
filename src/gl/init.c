@@ -263,7 +263,16 @@ void initialize_gl4es() {
         break;
     default:
         // automatic GL version selection
-        globals4es.gl = (globals4es.es == 1) ? 15 : 31;
+        if (globals4es.es == 1)
+            globals4es.gl = 15;
+        else if (hardext.esversion >= 3)
+            // MC 1.17 -> 26.4.1 request a desktop GL 3.2 core context and
+            // LWJGL exposes its GL32 capabilities only when the reported
+            // version string is >= 3.2, so target 3.2 (not 3.1) on GLES3
+            // hardware. LIBGL_GL still overrides this.
+            globals4es.gl = 32;
+        else
+            globals4es.gl = 31;
         break;
     }
 

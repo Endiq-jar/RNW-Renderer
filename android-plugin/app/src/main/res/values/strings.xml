@@ -8,6 +8,9 @@
     <string name="card_library_name">libsw.so</string>
     <string name="card_library_desc">Desktop GL 2.x translated to OpenGL ES 3, with EGL in the same library. Built with per-GPU profiles, draw-call batching and FBO caching.</string>
 
+    <string name="card_mcver_title">Supported Minecraft versions</string>
+    <string name="card_mcver_desc">1.17 – 26.4.1 (declared range; older versions down to the classic fixed-function era also work)</string>
+
     <string name="card_abis_title">Packaged architectures</string>
     <string name="card_abis_desc">arm64-v8a · armeabi-v7a · x86_64 — Android automatically installs the one matching this device.</string>
 
@@ -20,4 +23,12 @@
     <string name="path_hint">Tap to copy</string>
 
     <string name="footer">Endiq · built on NG-GL4ES (BZLZHH) and gl4es (ptitSeb) — renderer plugin for Turtle Launcher</string>
+
+    <!-- Renderer Plugin V2 config, read by the launcher via the
+         "fclPlugin_V2" meta-data. Schema: FCL-Team/RendererPlugin-v2
+         RendererConfig (kotlinx.serialization, type discriminator).
+         "**|" in library paths is replaced by the launcher with this
+         plugin's nativeLibraryDir. minMCVer/maxMCVer declare the
+         supported Minecraft version range: 1.17 to 26.4.1. -->
+    <string name="config">{\"displayName\":\"Sky Wrapper\",\"rendererId\":\"opengles2\",\"rendererGLPath\":\"**|libsw.so\",\"rendererEGLPath\":\"**|libsw.so\",\"dlopenLibPaths\":[],\"env\":[{\"type\":\"NormalEnv\",\"key\":\"POJAV_RENDERER\",\"value\":\"opengles2\"}],\"minMCVer\":\"1.17\",\"maxMCVer\":\"26.4.1\"}</string>
 </resources>

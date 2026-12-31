@@ -46,6 +46,15 @@
             android:name="boatEnv"
             android:value="POJAV_RENDERER=opengles2" />
 
+        <!-- Renderer Plugin V2 config (preferred when the launcher supports
+             it; then the legacy meta-data above is not loaded). Carries the
+             declared Minecraft version range: 1.17 to 26.4.1. JSON follows
+             FCL-Team/RendererPlugin-v2 RendererConfig; "**|" is replaced by
+             the plugin's nativeLibraryDir by the launcher. -->
+        <meta-data
+            android:name="fclPlugin_V2"
+            android:resource="@string/config" />
+
         <!-- Simple, beautiful info screen. No settings, no customization. -->
         <activity
             android:name=".MainActivity"

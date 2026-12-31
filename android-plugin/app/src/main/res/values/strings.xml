@@ -28,7 +28,11 @@
          "fclPlugin_V2" meta-data. Schema: FCL-Team/RendererPlugin-v2
          RendererConfig (kotlinx.serialization, type discriminator).
          "**|" in library paths is replaced by the launcher with this
-         plugin's nativeLibraryDir. minMCVer/maxMCVer declare the
-         supported Minecraft version range: 1.17 to 26.4.1. -->
-    <string name="config">{\"displayName\":\"Sky Wrapper\",\"rendererId\":\"opengles2\",\"rendererGLPath\":\"**|libsw.so\",\"rendererEGLPath\":\"**|libsw.so\",\"dlopenLibPaths\":[],\"env\":[{\"type\":\"NormalEnv\",\"key\":\"POJAV_RENDERER\",\"value\":\"opengles2\"}],\"minMCVer\":\"1.17\",\"maxMCVer\":\"26.4.1\"}</string>
+         plugin's nativeLibraryDir. minMCVer/maxMCVer are intentionally
+         null: launchers offer the renderer unconditionally (some launcher
+         version comparators mishandle calendar versions like 26.4.1 and
+         would hide the renderer from the list entirely). The tested
+         version range (1.17 - 26.4.1) is documented in the README and
+         shown in the plugin's info screen. -->
+    <string name="config">{\"displayName\":\"Sky Wrapper\",\"rendererId\":\"opengles2\",\"rendererGLPath\":\"**|libsw.so\",\"rendererEGLPath\":\"**|libsw.so\",\"dlopenLibPaths\":[],\"env\":[{\"type\":\"NormalEnv\",\"key\":\"POJAV_RENDERER\",\"value\":\"opengles2\"}],\"minMCVer\":null,\"maxMCVer\":null}</string>
 </resources>

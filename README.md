@@ -137,7 +137,7 @@ What the manifest declares:
 | `renderer` | `Sky Wrapper:libsw.so:libsw.so` — libsw provides both the desktop-GL API and EGL in one library |
 | `des` | Human-readable description for the launcher's renderer picker |
 | `pojavEnv` / `boatEnv` | `POJAV_RENDERER=opengles2` — kept minimal on purpose; every `LIBGL_*` tuning knob stays available, so no mod-compatibility feature is disabled |
-| `fclPlugin_V2` | Renderer Plugin V2 config (JSON): renderer id, GL/EGL library paths, and the declared Minecraft version range **`minMCVer` 1.17 → `maxMCVer` 26.4.1** |
+| `fclPlugin_V2` | Renderer Plugin V2 config (JSON): renderer id, GL/EGL library paths. `minMCVer`/`maxMCVer` are deliberately **unset** so every launcher offers the renderer unconditionally (supported range is 1.17 → 26.4.1, see the section above) |
 
 Install: download the APK from CI artifacts (or a release), sideload it ("install unknown apps"), then open Turtle Launcher → **Settings → Renderer** → pick **Sky Wrapper**. The bundled app itself is a small info screen (version, packaged architectures, device status, library path) — it deliberately has no settings and no customization.
 

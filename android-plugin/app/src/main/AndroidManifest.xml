@@ -6,6 +6,7 @@
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:supportsRtl="true"
+        android:extractNativeLibs="true"
         android:theme="@style/Theme.SkyWrapper">
 
         <!-- ============================================================
@@ -47,8 +48,9 @@
             android:value="POJAV_RENDERER=opengles2" />
 
         <!-- Renderer Plugin V2 config (preferred when the launcher supports
-             it; then the legacy meta-data above is not loaded). Carries the
-             declared Minecraft version range: 1.17 to 26.4.1. JSON follows
+             it; then the legacy meta-data above is not loaded). minMCVer /
+             maxMCVer are null on purpose so every launcher offers the
+             renderer unconditionally. JSON follows
              FCL-Team/RendererPlugin-v2 RendererConfig; "**|" is replaced by
              the plugin's nativeLibraryDir by the launcher. -->
         <meta-data
